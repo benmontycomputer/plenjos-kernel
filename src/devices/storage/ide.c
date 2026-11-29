@@ -94,6 +94,9 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
     inb(channel->ctrl_base);
     inb(channel->ctrl_base);
 
+    outb(channel->ctrl_base, 0x02); // nIEN: no interrupts while we poll
+    channel->selected = drive_no;
+
     /* Clear registers */
     outb(channel->cmd_base + ATA_REG_SECCOUNT, 0);
     outb(channel->cmd_base + ATA_REG_LBA0, 0);
@@ -107,13 +110,15 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
     /* Read status */
     status = inb(channel->cmd_base + ATA_REG_STATUS);
     if (status == 0) {
-        return ATADEV_NONE; // No device
+        type = ATADEV_NONE; // No device
+        goto ret;
     }
 
     int st = ata_wait_bsy_read_status(channel->cmd_base);
 
     if (st < 0) {
-        return ATADEV_NONE; // Timeout waiting for BSY to clear
+        type = ATADEV_NONE; // Timeout waiting for BSY to clear
+        goto ret;
     } else {
         status = (uint8_t)st;
     }
@@ -132,7 +137,8 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
             type        = ATADEV_SATAPI; // SATA ATAPI device
             dev->flags |= IDE_DEVICE_FLAG_ATAPI;
         } else {
-            return ATADEV_NONE; // Unknown device
+            type = ATADEV_NONE; // Unknown device
+            goto ret;
         }
 
         // Now, send the IDENTIFY PACKET command (for packet devices)
@@ -144,7 +150,8 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
         } else if (lba1 == 0x3C && lba2 == 0xC3) {
             type = ATADEV_SATA; // SATA device
         } else {
-            return ATADEV_NONE; // Unknown device
+            type = ATADEV_NONE; // Unknown device
+            goto ret;
         }
     }
 
@@ -152,7 +159,8 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
         kout(KERNEL_SEVERE_EXTERNAL_FAULT,
              "Error: PATAPI device on IDE channel (io=%x, ctrl=%x, drive=%d) did not set DRQ after IDENTIFY\n",
              channel->cmd_base, channel->ctrl_base, drive_no);
-        return ATADEV_NONE;
+        type = ATADEV_NONE;
+        goto ret;
     } else {
         dev->channel  = channel;
         dev->drive_no = drive_no;
@@ -172,7 +180,8 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
                     KERNEL_SEVERE_EXTERNAL_FAULT,
                     "Error: could not parse IDENTIFY data for ATAPI device on IDE channel (io=%x, ctrl=%x, drive=%d)\n",
                     channel->cmd_base, channel->ctrl_base, drive_no);
-                return ATADEV_NONE;
+                type = ATADEV_NONE;
+                goto ret;
             }
         } else {
             // ATA device
@@ -181,7 +190,8 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
                 kout(KERNEL_SEVERE_EXTERNAL_FAULT,
                      "Error: could not parse IDENTIFY data for ATA device on IDE channel (io=%x, ctrl=%x, drive=%d)\n",
                      channel->cmd_base, channel->ctrl_base, drive_no);
-                return ATADEV_NONE;
+                type = ATADEV_NONE;
+                goto ret;
             }
         }
     }
@@ -239,6 +249,10 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
     populate_and_register_drive(&dev->drive, dev->numsectors, dev->logical_sector_size, dev->physical_sector_size,
                                 dev->identify.model, "IDE", read_sectors, write_sectors, (uint32_t)channel->irq_no,
                                 (void *)dev);
+
+ret:
+    inb(channel->cmd_base + ATA_REG_STATUS); // Clear anything pending
+    outb(channel->ctrl_base, 0);             // Interrupts back on
     return type;
 }
 
