@@ -1,0 +1,3 @@
+[submodule "usr/sbase/upstream"]
+	path = usr/sbase/upstream
+	url = git://git.suckless.org/sbase
