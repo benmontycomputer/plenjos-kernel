@@ -67,6 +67,7 @@ typedef uint8_t syscall_open_flags_t;
 #define SYSCALL_OPEN_FLAG_CREATE    0x8
 #define SYSCALL_OPEN_FLAG_EXCL      0x10
 #define SYSCALL_OPEN_FLAG_DIRECTORY 0x20
+// TODO: trunc
 
 typedef uint8_t syscall_memmap_flags_t;
 

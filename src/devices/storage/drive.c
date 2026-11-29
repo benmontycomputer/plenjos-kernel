@@ -33,7 +33,7 @@ endpoint_driver_t _drive_endpoint_driver = {
 void populate_and_register_drive(DRIVE_t *drive, uint64_t numsectors, uint32_t logical_sector_size,
                                  uint32_t physical_sector_size, char *model, char *interface,
                                  drive_read_sectors_func_t read_sectors, drive_write_sectors_func_t write_sectors,
-                                 uint32_t irq, void *internal_data) {
+                                 drive_flush_func_t flush, uint32_t irq, void *internal_data) {
     drive->numsectors           = numsectors;
     drive->logical_sector_size  = logical_sector_size;
     drive->physical_sector_size = physical_sector_size;
@@ -43,6 +43,7 @@ void populate_and_register_drive(DRIVE_t *drive, uint64_t numsectors, uint32_t l
     drive->interface[15] = '\0';
     drive->read_sectors  = read_sectors;
     drive->write_sectors = write_sectors;
+    drive->flush         = flush;
     drive->irq           = irq;
     drive->internal_data = internal_data;
 
@@ -120,8 +121,8 @@ ssize_t drive_endpoint_read(vfs_handle_t *handle, void *buf, size_t len) {
         return -EINVAL;
     }
 
-    endpoint_t *endpoint = devfs_get_endpoint_from_handle(handle);
-    if (!endpoint->func_args) {
+    void *func_args = devfs_get_endpoint_from_handle(handle)->func_args;
+    if (!func_args) {
         return -EIO;
     }
 
@@ -132,10 +133,10 @@ ssize_t drive_endpoint_read(vfs_handle_t *handle, void *buf, size_t len) {
     DRIVE_t *drive = NULL;
 
     if (_minor(rdev) == 0) {
-        drive = (DRIVE_t *)endpoint->func_args;
+        drive = (DRIVE_t *)func_args;
     } else {
         // TODO: this needs to change once GPT implemented
-        partition_t *part = (partition_t *)endpoint->func_args;
+        partition_t *part = (partition_t *)func_args;
         drive             = part->drive;
         endpoint_offs_lba = (uint64_t)part->lba_act;
     }
@@ -169,7 +170,7 @@ ssize_t drive_endpoint_read(vfs_handle_t *handle, void *buf, size_t len) {
 
     size_t bytes_copied          = 0;
     uint64_t first_lba           = endpoint_offs_lba + pos_sect;
-    size_t first_partial_len     = min((size_t)drive->logical_sector_size - (size_t)pos_in_sect, bytes_to_read);
+    size_t first_partial_len     = pos_in_sect ? min((size_t)drive->logical_sector_size - (size_t)pos_in_sect, bytes_to_read) : 0;
     size_t remaining_after_first = bytes_to_read - first_partial_len;
     size_t middle_sector_count   = remaining_after_first / drive->logical_sector_size;
     size_t last_partial_len      = remaining_after_first % drive->logical_sector_size;
@@ -245,7 +246,7 @@ ssize_t drive_endpoint_write(vfs_handle_t *handle, const void *buf, size_t len) 
         return -EINVAL;
     }
 
-    void *func_args = kernelfs_get_func_args(handle);
+    void *func_args = devfs_get_endpoint_from_handle(handle)->func_args;
     if (!func_args) {
         return -EIO;
     }
@@ -291,7 +292,8 @@ ssize_t drive_endpoint_write(vfs_handle_t *handle, const void *buf, size_t len) 
         return -ENOMEM;
     }
 
-    size_t bytes_written         = 0;
+    ssize_t bytes_written        = 0;
+    ssize_t res                  = 0;
     uint64_t first_lba           = endpoint_offs_lba + pos_sect;
     size_t first_partial_len     = min((size_t)drive->logical_sector_size - (size_t)pos_in_sect, bytes_to_write);
     size_t remaining_after_first = bytes_to_write - first_partial_len;
@@ -301,28 +303,26 @@ ssize_t drive_endpoint_write(vfs_handle_t *handle, const void *buf, size_t len) 
     uint64_t last_lba            = middle_lba + middle_sector_count;
 
     if (pos_in_sect) {
-        ssize_t read_res = drive->read_sectors(drive, first_lba, 1, sector_buf);
-        if (read_res < 0) {
-            kfree_heap(sector_buf);
-            return read_res;
+        res = drive->read_sectors(drive, first_lba, 1, sector_buf);
+        if (res < 0) {
+            goto ret;
         }
 
-        if ((size_t)read_res < drive->logical_sector_size) {
-            kfree_heap(sector_buf);
-            return -EIO;
+        if ((size_t)res < drive->logical_sector_size) {
+            res = -EIO;
+            goto ret;
         }
 
         memcpy(sector_buf + pos_in_sect, buf, first_partial_len);
 
-        ssize_t write_res = drive->write_sectors(drive, first_lba, 1, sector_buf);
-        if (write_res < 0) {
-            kfree_heap(sector_buf);
-            return write_res;
+        res = drive->write_sectors(drive, first_lba, 1, sector_buf, false);
+        if (res < 0) {
+            goto ret;
         }
 
-        if ((size_t)write_res < drive->logical_sector_size) {
-            kfree_heap(sector_buf);
-            return -EIO;
+        if ((size_t)res < drive->logical_sector_size) {
+            res = -EIO;
+            goto ret;
         }
 
         bytes_written += first_partial_len;
@@ -332,51 +332,56 @@ ssize_t drive_endpoint_write(vfs_handle_t *handle, const void *buf, size_t len) 
         const uint8_t *middle_src = (const uint8_t *)buf + bytes_written;
         size_t middle_bytes       = middle_sector_count * drive->logical_sector_size;
 
-        ssize_t write_res = drive->write_sectors(drive, middle_lba, middle_sector_count, middle_src);
-        if (write_res < 0) {
-            kfree_heap(sector_buf);
-            return (bytes_written > 0) ? (ssize_t)bytes_written : write_res;
+        res = drive->write_sectors(drive, middle_lba, middle_sector_count, middle_src, false);
+        if (res < 0) {
+            goto ret;
         }
 
-        if ((size_t)write_res < middle_bytes) {
-            kfree_heap(sector_buf);
-            return (bytes_written > 0) ? (ssize_t)bytes_written : -EIO;
+        if ((size_t)res < middle_bytes) {
+            res = -EIO;
+            goto ret;
         }
 
         bytes_written += middle_bytes;
     }
 
     if (last_partial_len > 0) {
-        ssize_t read_res = drive->read_sectors(drive, last_lba, 1, sector_buf);
-        if (read_res < 0) {
-            kfree_heap(sector_buf);
-            return (bytes_written > 0) ? (ssize_t)bytes_written : read_res;
+        res = drive->read_sectors(drive, last_lba, 1, sector_buf);
+        if (res < 0) {
+            goto ret;
         }
 
-        if ((size_t)read_res < drive->logical_sector_size) {
-            kfree_heap(sector_buf);
-            return (bytes_written > 0) ? (ssize_t)bytes_written : -EIO;
+        if ((size_t)res < drive->logical_sector_size) {
+            res = -EIO;
+            goto ret;
         }
 
         memcpy(sector_buf, (const uint8_t *)buf + bytes_written, last_partial_len);
 
-        ssize_t write_res = drive->write_sectors(drive, last_lba, 1, sector_buf);
-        if (write_res < 0) {
-            kfree_heap(sector_buf);
-            return (bytes_written > 0) ? (ssize_t)bytes_written : write_res;
+        res = drive->write_sectors(drive, last_lba, 1, sector_buf, false);
+        if (res < 0) {
+            goto ret;
         }
 
-        if ((size_t)write_res < drive->logical_sector_size) {
-            kfree_heap(sector_buf);
-            return (bytes_written > 0) ? (ssize_t)bytes_written : -EIO;
+        if ((size_t)res < drive->logical_sector_size) {
+            res = -EIO;
+            goto ret;
         }
 
         bytes_written += last_partial_len;
     }
 
+ret:
     kfree_heap(sector_buf);
+    if (drive->flush) {
+        int flush_res = drive->flush(drive);
+        if (flush_res) {
+            kout(KERNEL_EXTERNAL_FAULT, "drive_endpoint_write(): failed to flush!\n");
+            return flush_res;
+        }
+    }
     handle_data->pos += bytes_written;
-    return (ssize_t)bytes_written;
+    return bytes_written > 0 ? (ssize_t)bytes_written : res;
 }
 
 off_t drive_endpoint_seek(vfs_handle_t *handle, off_t offset, vfs_seek_whence_t whence) {
@@ -394,7 +399,7 @@ off_t drive_endpoint_seek(vfs_handle_t *handle, off_t offset, vfs_seek_whence_t 
         return -EINVAL;
     }
 
-    void *func_args = kernelfs_get_func_args(handle);
+    void *func_args = devfs_get_endpoint_from_handle(handle)->func_args;
     if (!func_args) {
         return -EIO;
     }

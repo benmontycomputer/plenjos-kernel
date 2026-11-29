@@ -33,7 +33,9 @@ typedef enum mbr_partition_type : uint8_t {
 } mbr_partition_type_t;
 
 typedef ssize_t (*drive_read_sectors_func_t)(DRIVE_t *drive, uint64_t lba, size_t sectors, void *buffer);
-typedef ssize_t (*drive_write_sectors_func_t)(DRIVE_t *drive, uint64_t lba, size_t sectors, const void *buffer);
+typedef ssize_t (*drive_write_sectors_func_t)(DRIVE_t *drive, uint64_t lba, size_t sectors, const void *buffer,
+                                              bool flush);
+typedef int (*drive_flush_func_t)(DRIVE_t *drive);
 
 struct partition {
     DRIVE_t *drive;
@@ -53,6 +55,10 @@ struct DRIVE {
 
     drive_read_sectors_func_t read_sectors;
     drive_write_sectors_func_t write_sectors;
+    drive_flush_func_t flush;
+
+    // TODO: lock?? hardware drivers should have their own locks, but a lock that persists across read/write/flush funcs
+    // would also be nice.
 
     // Optional; for convenience
     uint32_t irq;
@@ -67,5 +73,5 @@ struct DRIVE {
 void populate_and_register_drive(DRIVE_t *drive, uint64_t numsectors, uint32_t logical_sector_size,
                                  uint32_t physical_sector_size, char *model, char *interface,
                                  drive_read_sectors_func_t read_sectors, drive_write_sectors_func_t write_sectors,
-                                 uint32_t irq, void *internal_data);
+                                 drive_flush_func_t flush, uint32_t irq, void *internal_data);
 int drive_mount_from_handle(vfs_handle_t *handle, const char *target);

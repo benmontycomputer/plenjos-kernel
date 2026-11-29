@@ -25,11 +25,15 @@ typedef enum vfs_seek_whence {
 // TODO: across various functions, there is reused code that finds the last component of a path. Make this a helper
 // function.
 
+// NOTE: len > SSIZE_MAX is UNDEFINED BEHAVIOR and should never be called for the raw read and write funcs. vfs_read()
+// and vfs_write() do handle this.
+
 // User-invocable functions:
 
 // The read function reads from almost all file types, but it doubles as getdents for directories
 typedef ssize_t (*vfs_read_func_t)(vfs_handle_t *handle, void *buf, size_t len);
 
+// TODO: should this have an option to skip flush?
 // The write function writes to a file
 typedef ssize_t (*vfs_write_func_t)(vfs_handle_t *handle, const void *buf, size_t len);
 

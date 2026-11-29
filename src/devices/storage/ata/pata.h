@@ -1,5 +1,9 @@
 #pragma once
 
+#include "devices/storage/drive.h"
+
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 struct ide_device;
@@ -107,3 +111,7 @@ struct pata_identify {
     // Remaining words are reserved
     uint16_t reserved6[256 - 119];
 } __attribute__((packed));
+
+ssize_t pata_read_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, void *buffer);
+ssize_t pata_write_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, const void *buffer, bool flush);
+int pata_flush_func(DRIVE_t *drive);

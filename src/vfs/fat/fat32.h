@@ -1,6 +1,7 @@
 #pragma once
 
 #include "devices/storage/drive.h"
+#include "lib/sync.h"
 #include "vfs/fat/fat.h"
 
 #include <stddef.h>
@@ -96,6 +97,13 @@ struct filesystem_fat32 {
     gid_t mount_gid;
     mode_t mount_umask;
     bool exec;
+
+    // TODO:
+    /**
+     * At some point, this should become an rwsem, but that is only useful once fs caching is implemented. Additionally,
+     * before switching this to rwsem, each vfs_handle_t needs its own lock to protect its position, etc.
+     */
+    excl_lock_t lock;
 };
 
 typedef struct vfs_fat32_cache_node_data {
@@ -112,9 +120,4 @@ typedef struct vfs_fat32_handle_instance_data {
 } __attribute__((packed)) vfs_fat32_handle_instance_data_t;
 
 int fat32_setup(struct filesystem_fat32 *fs, partition_t *partition);
-
-int fat32_drive_read(struct filesystem_fat32 *fs, uint32_t fat_lba, uint32_t fat_sectors, void *buffer,
-                     uint32_t bytes_to_read);
-int fat32_read_entry(struct filesystem_fat32 *fs, uint32_t cluster, void *buffer, uint32_t bytes_to_read);
-int fat32_next_cluster(struct filesystem_fat32 *fs, uint32_t cluster, uint32_t *next);
 int fat32_mount(struct filesystem_fat32 *fs, fscache_node_t *mount_node);

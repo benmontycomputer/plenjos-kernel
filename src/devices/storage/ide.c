@@ -162,6 +162,9 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
         type = ATADEV_NONE;
         goto ret;
     } else {
+        inb(channel->cmd_base + ATA_REG_STATUS); // Clear anything pending
+        outb(channel->ctrl_base, 0);             // Interrupts back on
+
         dev->channel  = channel;
         dev->drive_no = drive_no;
         dev->type     = type;
@@ -227,16 +230,19 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
 
     drive_read_sectors_func_t read_sectors   = NULL;
     drive_write_sectors_func_t write_sectors = NULL;
+    drive_flush_func_t flush                 = NULL;
 
     switch (type) {
     case ATADEV_PATAPI: {
         read_sectors  = atapi_read_sectors_func;
         write_sectors = NULL; // Not supported
+        flush         = NULL; // Not supported
         break;
     }
     case ATADEV_PATA: {
         read_sectors  = pata_read_sectors_func;
         write_sectors = pata_write_sectors_func;
+        flush         = pata_flush_func;
         break;
     }
     default: {
@@ -247,8 +253,9 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
     }
 
     populate_and_register_drive(&dev->drive, dev->numsectors, dev->logical_sector_size, dev->physical_sector_size,
-                                dev->identify.model, "IDE", read_sectors, write_sectors, (uint32_t)channel->irq_no,
-                                (void *)dev);
+                                dev->identify.model, "IDE", read_sectors, write_sectors, flush,
+                                (uint32_t)channel->irq_no, (void *)dev);
+    return type; // Skip the re-enabling interrupts as it's already done
 
 ret:
     inb(channel->cmd_base + ATA_REG_STATUS); // Clear anything pending

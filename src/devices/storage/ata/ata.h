@@ -152,9 +152,6 @@ void atapi_write_data(struct ide_device *dev, const void *buffer, size_t bytes);
 ssize_t atapi_read_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, void *buffer);
 ssize_t atapi_write_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, const void *buffer);
 
-ssize_t pata_read_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, void *buffer);
-ssize_t pata_write_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, const void *buffer);
-
 int atapi_ready_device(struct ide_device *dev);
 
 int ata_wait_bsy_read_status(uint16_t io);

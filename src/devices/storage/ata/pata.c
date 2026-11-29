@@ -10,7 +10,16 @@
 #include <stdatomic.h>
 #include <stdint.h>
 
-static inline ssize_t pata_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, void *buffer, bool is_write) {
+static inline int pata_flush_nolock(struct ide_device *dev) {
+    outb(dev->channel->cmd_base + ATA_REG_COMMAND, ATA_CMD_FLUSH_CACHE_EXT);
+    ide_wait_for_irq(dev);
+    if (atomic_load_explicit(&dev->channel->last_status, memory_order_acquire) & (ATA_SR_ERR | ATA_SR_DF)) {
+        return -EIO;
+    }
+    return 0;
+}
+
+static inline ssize_t pata_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, void *buffer, bool is_write, bool flush) {
     struct ide_device *dev = (struct ide_device *)drive->internal_data;
 
     if (lba + sectors > drive->numsectors || lba + sectors < lba) {
@@ -116,13 +125,9 @@ static inline ssize_t pata_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sec
         lba     += sector_count;
     }
 
-    if (is_write) {
-        outb(dev->channel->cmd_base + ATA_REG_COMMAND, ATA_CMD_FLUSH_CACHE_EXT);
-        ide_wait_for_irq(dev);
-        if (atomic_load_explicit(&dev->channel->last_status, memory_order_acquire) & (ATA_SR_ERR | ATA_SR_DF)) {
-            res = -EIO;
-            goto cleanup;
-        }
+    if (is_write && flush) {
+        res = pata_flush_nolock(dev);
+        if (res) goto cleanup;
     }
 
 cleanup:
@@ -135,9 +140,24 @@ cleanup:
 }
 
 ssize_t pata_read_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, void *buffer) {
-    return pata_sectors_func(drive, lba, sectors, buffer, false);
+    return pata_sectors_func(drive, lba, sectors, buffer, false, false);
 }
 
-ssize_t pata_write_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, const void *buffer) {
-    return pata_sectors_func(drive, lba, sectors, (void *)buffer, true);
+ssize_t pata_write_sectors_func(DRIVE_t *drive, uint64_t lba, size_t sectors, const void *buffer, bool flush) {
+    return pata_sectors_func(drive, lba, sectors, (void *)buffer, true, flush);
+}
+
+int pata_flush_func(DRIVE_t *drive) {
+    struct ide_device *dev = (struct ide_device *)drive->internal_data;
+    if (!dev) {
+        kout(KERNEL_PANIC, "Error: DRIVE internal_data is NULL in pata_sectors_func\n");
+        return -EIO; // Not reachable. Also, don't goto cleanup as we haven't locked the bus yet.
+    }
+
+    // Lock bus
+    ide_select_bus(dev);
+    int res = pata_flush_nolock(dev);
+    ide_unlock_bus(dev);
+
+    return res;
 }
