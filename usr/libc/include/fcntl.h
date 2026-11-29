@@ -4,6 +4,7 @@
 #ifndef _FCNTL_H
 #define _FCNTL_H 1
 
+#include "plenjos/syscall.h"
 #include "sys/types.h" /* off_t, pid_t, mode_t */
 #include "unistd.h"
 
@@ -20,24 +21,24 @@
 /**
  * File creation flags; used in open() and openat()
  */
-#define O_CREAT     0x0010 // Create file if it does not exist
-#define O_DIRECTORY 0x0020 // Fail if not a directory
-#define O_EXCL      0x0040 // Exclusive use flag
-#define O_NOCTTY    0x0080 // Do not assign controlling terminal
-#define O_TRUNC     0x0100 // Truncate file to zero length
-#define O_CLOEXEC   0x0200 // Atomically set FD_CLOEXEC on the new file descriptor
-#define O_CLOFORK   0x0400 // Atomically set FD_CLOFORK on the new file descriptor
-#define O_NOFOLLOW  0x0800 // Do not follow symbolic links
-#define O_TTY_INIT  0x1000 // Set the termios structure technical parameters; see docs for details
+#define O_CREAT     SYSCALL_OPEN_FLAG_CREATE    // Create file if it does not exist
+#define O_DIRECTORY SYSCALL_OPEN_FLAG_DIRECTORY // Fail if not a directory
+#define O_EXCL      SYSCALL_OPEN_FLAG_EXCL      // Exclusive use flag; create the file and fail if it exists
+#define O_NOCTTY    SYSCALL_OPEN_FLAG_NOCTTY    // Do not assign controlling terminal
+#define O_TRUNC     SYSCALL_OPEN_FLAG_TRUNC     // Truncate file to zero length
+#define O_CLOEXEC   SYSCALL_OPEN_FLAG_CLOEXEC   // Atomically set FD_CLOEXEC on the new file descriptor
+#define O_CLOFORK   SYSCALL_OPEN_FLAG_CLOFORK   // Atomically set FD_CLOFORK on the new file descriptor
+#define O_NOFOLLOW  SYSCALL_OPEN_FLAG_NOFOLLOW  // Do not follow symbolic links
+#define O_TTY_INIT  SYSCALL_OPEN_FLAG_TTY_INIT  // Set the termios structure technical parameters; see docs for details
 
 /**
  * File status flags; used in open(), openat(), and fcntl()
  */
-#define O_APPEND   0x00008 // Writes append to the end of the file
-#define O_NONBLOCK 0x02000 // Non-blocking mode
-#define O_SYNC     0x04000 // Writes complete as defined by synchronized I/O file integrity completion
-#define O_DSYNC    0x08000 // Writes complete as defined by synchronized I/O data integrity completion
-#define O_RSYNC    0x10000 // Writes complete as defined by synchronized I/O file integrity completion
+#define O_APPEND   SYSCALL_OPEN_FLAG_APPEND   // Writes append to the end of the file
+#define O_NONBLOCK SYSCALL_OPEN_FLAG_NONBLOCK // Non-blocking mode
+#define O_SYNC     SYSCALL_OPEN_FLAG_SYNC  // Writes complete as defined by synchronized I/O file integrity completion
+#define O_DSYNC    SYSCALL_OPEN_FLAG_DSYNC // Writes complete as defined by synchronized I/O data integrity completion
+#define O_RSYNC    SYSCALL_OPEN_FLAG_RSYNC // Writes complete as defined by synchronized I/O file integrity completion
 
 /**
  * Commands for fcntl()

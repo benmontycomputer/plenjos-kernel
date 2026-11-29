@@ -15,6 +15,9 @@ typedef uint64_t size_t;
 typedef int64_t ssize_t;
 typedef ssize_t off_t;
 
+#define OFF_MAX SSIZE_MAX
+#define OFF_MIN SSIZE_MIN
+
 typedef uint64_t __kernel_ino_t;
 typedef __kernel_ino_t ino_t;
 

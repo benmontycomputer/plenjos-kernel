@@ -5,7 +5,7 @@
 pid_t fork(void) {
     pid_t res = syscall_fork();
     if (res < 0) {
-        errno = -(int)res;
+        errno = (int)-res;
         return -1;
     }
 

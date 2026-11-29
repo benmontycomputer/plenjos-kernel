@@ -59,15 +59,31 @@ typedef enum {
     SYSCALL_WAITTID, // Waits for exit of specified child
 } syscalls_call;
 
-typedef uint8_t syscall_open_flags_t;
+typedef uint32_t syscall_open_flags_t;
 
-#define SYSCALL_OPEN_FLAG_EX        0x1
-#define SYSCALL_OPEN_FLAG_WRITE     0x2
-#define SYSCALL_OPEN_FLAG_READ      0x4
-#define SYSCALL_OPEN_FLAG_CREATE    0x8
-#define SYSCALL_OPEN_FLAG_EXCL      0x10
-#define SYSCALL_OPEN_FLAG_DIRECTORY 0x20
-// TODO: trunc
+/* Access flags */
+#define SYSCALL_OPEN_FLAG_WRITE 0x00001
+#define SYSCALL_OPEN_FLAG_READ  0x00002
+#define SYSCALL_OPEN_FLAG_EX    0x00004
+
+/* Create flags */
+#define SYSCALL_OPEN_FLAG_CREATE    0x00010
+#define SYSCALL_OPEN_FLAG_DIRECTORY 0x00020
+#define SYSCALL_OPEN_FLAG_EXCL      0x00040
+#define SYSCALL_OPEN_FLAG_NOCTTY    0x00080
+#define SYSCALL_OPEN_FLAG_TRUNC     0x00100
+#define SYSCALL_OPEN_FLAG_CLOEXEC   0x00200
+#define SYSCALL_OPEN_FLAG_CLOFORK   0x00400
+#define SYSCALL_OPEN_FLAG_NOFOLLOW  0x00800
+#define SYSCALL_OPEN_FLAG_TTY_INIT  0x01000
+
+/* File status flags */
+#define SYSCALL_OPEN_FLAG_APPEND   0x00008
+#define SYSCALL_OPEN_FLAG_NONBLOCK 0x02000
+#define SYSCALL_OPEN_FLAG_SYNC     0x04000
+#define SYSCALL_OPEN_FLAG_DSYNC    0x08000
+#define SYSCALL_OPEN_FLAG_RSYNC    0x10000
+// TODO: truncate syscall
 
 typedef uint8_t syscall_memmap_flags_t;
 

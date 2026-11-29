@@ -23,3 +23,25 @@ ssize_t write(int fd, const void *buf, size_t count) {
 
     return res;
 }
+
+int close(int fd) {
+    int res = syscall_close(fd);
+
+    if (res < 0) {
+        errno = -res;
+        return -1;
+    }
+
+    return 0;
+}
+
+off_t lseek(int fd, off_t offset, int whence) {
+    off_t res = syscall_lseek(fd, offset, whence);
+
+    if (res < 0) {
+        errno = (int)-res;
+        return -1;
+    }
+
+    return res;
+}

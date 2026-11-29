@@ -1,3 +1,4 @@
+#include "../stdio/stdio_internal.h"
 #include "plenjos/dev/fb.h"
 #include "stdio.h"
 #include "stdlib.h"
@@ -6,15 +7,18 @@
 #include "sys/syscall.h"
 
 FILE _stdin = {
-    .fd = 0,
+    .fd    = 0,
+    .flags = __FILE_STATIC,
 };
 
 FILE _stdout = {
-    .fd = 1,
+    .fd    = 1,
+    .flags = __FILE_STATIC,
 };
 
 FILE _stderr = {
-    .fd = 2,
+    .fd    = 2,
+    .flags = __FILE_STATIC,
 };
 
 int errno = 0;
@@ -30,6 +34,10 @@ void initialize_standard_library(int argc, char *argv[], int envc, char *envp[])
     stdin  = &_stdin;
     stdout = &_stdout;
     stderr = &_stderr;
+
+    _stdin.ops  = &__file_ops;
+    _stdout.ops = &__file_ops;
+    _stderr.ops = &__file_ops;
 
     // argv[] is NULL-terminated with envp directly after it; ignore the envp param
     (void)envc;
@@ -59,7 +67,7 @@ int atexit(void (*func)(void)) {
 }
 
 _Noreturn void exit(int status) {
-    while (atexit_count = 0) {
+    while (atexit_count != 0) {
         atexit_funcs[--atexit_count]();
     }
 

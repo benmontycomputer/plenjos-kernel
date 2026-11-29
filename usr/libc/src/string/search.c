@@ -19,7 +19,18 @@ size_t strcspn(const char *s, const char *accept);
 char *strpbrk(const char *s, const char *accept);
 char *strrchr(const char *s, int c);
 size_t strspn(const char *s, const char *accept);
-char *strstr(const char *haystack, const char *needle);
+char *strstr(const char *haystack, const char *needle) {
+    if (!needle) return (char *)haystack;
+
+    for (; *haystack; haystack++) {
+        size_t i = 0;
+        while (needle[i] && haystack[i] == needle[i]) i++;
+
+        if (!needle[i]) return haystack;
+    }
+
+    return NULL;
+}
 
 static char *olds;
 

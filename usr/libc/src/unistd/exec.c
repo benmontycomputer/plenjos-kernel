@@ -31,7 +31,7 @@ int execvp(const char *file, char *const argv[]) {
         return -1;
     }
     if (!*file) {
-        errno = -ENOENT;
+        errno = ENOENT;
         return -1;
     }
 

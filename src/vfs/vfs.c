@@ -177,6 +177,11 @@ int vfs_open(const char *path, syscall_open_flags_t flags, mode_t mode_if_create
         return -EINVAL;
     }
 
+    if (flags & (0xFFFFFF88)) {
+        kout(KERNEL_WARN, "flags %x not fully implemented!\n", flags);
+        return -EINVAL;
+    }
+
     // First, find the fscache node
     fscache_node_t *node = NULL;
     res                  = fscache_request_node(path, uid, &node);
