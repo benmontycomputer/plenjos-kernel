@@ -21,5 +21,8 @@ usr/shell/bin
 usr/shell/lib
 usr/shell/obj
 
+usr/sbase/bin
+usr/sbase/build
+
 .DS_Store
 qemu.log

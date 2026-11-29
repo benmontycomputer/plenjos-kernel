@@ -1,4 +1,4 @@
-SUBDIRS = usr/ldso usr/libc usr/libplenja usr/shell
+SUBDIRS = usr/ldso usr/libc usr/libplenja usr/shell usr/sbase
 
 # Nuke built-in rules and variables.
 MAKEFLAGS += -rR
@@ -136,6 +136,10 @@ usr/shell: usr/libc usr/libplenja
 	$(MAKE) -C $@
 	cp usr/shell/bin/* root/bin/
 
+usr/sbase: usr/libc
+	$(MAKE) -C $@
+	cp usr/sbase/bin/* root/bin/
+
 usr/libplenja: usr/libc
 	$(MAKE) -C $@
 	cp usr/libplenja/lib/* root/lib/
@@ -195,6 +199,7 @@ clean:
 	$(MAKE) -C usr/libc clean
 	$(MAKE) -C usr/libplenja clean
 	$(MAKE) -C usr/shell clean
+	$(MAKE) -C usr/sbase clean
 
 #		-drive file=../image.iso,if=ide,media=cdrom
 #-drive file=../image.iso,if=none,media=cdrom,id=disk1 \
