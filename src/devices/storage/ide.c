@@ -290,14 +290,18 @@ void ide_init() {
     irq_register_routine(IDE_PRIMARY_IRQ, ide_irq_routine, &legacy_ide_channels[0]);
     irq_register_routine(IDE_SECONDARY_IRQ, ide_irq_routine, &legacy_ide_channels[1]);
 
-    if (!(ide_probe_device(&legacy_ide_channels[0], 0, &legacy_ide_devices[0])
-          || ide_probe_device(&legacy_ide_channels[0], 1, &legacy_ide_devices[1]))) {
+    int master = ide_probe_device(&legacy_ide_channels[0], 0, &legacy_ide_devices[0]);
+    int slave  = ide_probe_device(&legacy_ide_channels[0], 1, &legacy_ide_devices[1]);
+
+    if (!(master || slave)) {
         // No device(s) found on primary channel
         kout(KERNEL_INFO, "Unregistering primary IDE IRQ handler\n");
         irq_unregister_routine(IDE_PRIMARY_IRQ);
     }
-    if (!(ide_probe_device(&legacy_ide_channels[1], 0, &legacy_ide_devices[2])
-          || ide_probe_device(&legacy_ide_channels[1], 1, &legacy_ide_devices[3]))) {
+
+    master = ide_probe_device(&legacy_ide_channels[1], 0, &legacy_ide_devices[2]);
+    slave  = ide_probe_device(&legacy_ide_channels[1], 1, &legacy_ide_devices[3]);
+    if (!(master || slave)) {
         // No device(s) found on secondary channel
         kout(KERNEL_INFO, "Unregistering secondary IDE IRQ handler\n");
         irq_unregister_routine(IDE_SECONDARY_IRQ);
