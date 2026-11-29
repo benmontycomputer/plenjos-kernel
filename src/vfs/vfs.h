@@ -7,6 +7,7 @@
 #include "plenjos/stat.h"
 #include "plenjos/syscall.h"
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -64,6 +65,8 @@ struct vfs_handle {
     access_t access;
     fscache_node_t *backing_node;
 
+    atomic_int ref_cnt;
+
     // This is filesystem-specific
     uint64_t instance_data[4];
 };
@@ -91,6 +94,8 @@ typedef struct vfs_filesystem {
 } vfs_filesystem_t;
 
 void vfs_init(void);
+
+int vfs_handle_ref(vfs_handle_t *handle);
 
 int vfs_close(vfs_handle_t *f);
 
@@ -121,5 +126,4 @@ int vfs_creatat(fscache_node_t *parent, const char *name, struct kstat stat, fsc
 
 // Absolute path only
 int vfs_mkdir(const char *path, struct kstat stat);
-
 int vfs_mkdirat(vfs_handle_t *parent_handle, const char *name, struct kstat stat);

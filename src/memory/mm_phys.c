@@ -27,6 +27,7 @@ uint32_t phys_mem_ref_frame(phys_mem_free_frame_t *frame) {
 }
 
 // PMM doesn't need to be locked
+// TODO: add to free frame list
 uint32_t phys_mem_unref_frame(phys_mem_free_frame_t *frame) {
     uint32_t refcnt = (frame->flags & ~FRAME_FLAG_USABLE);
 

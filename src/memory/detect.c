@@ -94,7 +94,9 @@ void parse_memmap_limine(struct limine_memmap_response *memmap_response) {
 
         if (type == LIMINE_MEMMAP_USABLE) {
             // TODO: why do we stop one short?
-            phys_mem_free_frame_t *frame = phys_addr_to_frame_struct(base);
+            // Also, (base ? base : PAGE_LEN) will keep frame 0 from being put into the free frame list, as we use it as
+            // a NULL-like value throughout the kernel.
+            phys_mem_free_frame_t *frame = phys_addr_to_frame_struct(base ? base : PAGE_LEN);
             phys_mem_free_frame_t *end   = phys_addr_to_frame_struct(base + length) - 1;
             while (frame < end) {
                 if (frame->flags == 0) {

@@ -280,3 +280,20 @@ rbnode_t *rbtree_find_min(rbtree_t *tree) {
 rbnode_t *rbtree_find_max(rbtree_t *tree) {
     return (rbnode_t *)bstree_find_max((bstree_t *)tree);
 }
+
+rbnode_t *rbtree_next(rbnode_t *node) {
+    if (node->right) {
+        rbnode_t *res = node->right;
+        while (res->left) {
+            res = res->left;
+        }
+
+        return res;
+    }
+
+    while (node->parent && node == node->parent->right) {
+        node = node->parent;
+    }
+
+    return node->parent;
+}

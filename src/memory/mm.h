@@ -61,6 +61,8 @@ void vmfree(vm_area_t *vma, mm_t *mm);
 // Only for use while destroying an mm
 void vm_destroy_area(vm_area_t *vma);
 
+int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out);
+
 void flush_tlb_range(ptr_t start, ptr_t end, mm_t *mm);
 
 // Returns the physical address of the allocated memory
@@ -68,6 +70,7 @@ void flush_tlb_range(ptr_t start, ptr_t end, mm_t *mm);
 // void free_virtual_memory(uint64_t virt, mm_t *mm);
 
 mm_t *mm_new(void);
+mm_t *mm_clone(mm_t *mm);
 
 // These return the old val
 int mm_ref(mm_t *mm);

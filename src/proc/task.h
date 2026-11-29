@@ -105,6 +105,7 @@ int waittid(task_t *task, pid_t tid);
 
 /* task_handles.c */
 task_handles_t *task_handles_new();
+task_handles_t *task_handles_clone(task_handles_t *old);
 vfs_handle_t *task_handles_get_fd(task_handles_t *handles, int fd);
 int task_handles_alloc_fd(task_handles_t *handles, vfs_handle_t *handle);
 int task_handles_free_fd(task_handles_t *handles, int fd);
@@ -112,13 +113,17 @@ int task_handles_ref(task_handles_t *handles);
 int task_handles_unref(task_handles_t *handles);
 
 /**
- * For these functions: if task is the current task, regs must be its saved user registers; on success they are
+ * Should only be called from syscalls of task. regs is required, and regs->rax is updated.
+ */
+void task_fork(task_t *task, registers_t *regs);
+
+/**
+ * If task is the current task, regs must be its saved user registers; on success they are
  * rewritten so that returning from the syscall enters the new program. Otherwise, regs is ignored and task is made
  * ready to run.
  *
- * For execute: if argv is NULL and/or argc is 0, then a default (argv, argc) of ({ path }, 0) will be automatically
+ * If argv is NULL and/or argc is 0, then a default (argv, argc) of ({ path }, 0) will be automatically
  * generated.
  */
-void task_fork(task_t *task, registers_t *regs);
 int execute(const char *path, task_t *task, int argc, char *const *argv, int envc, char *const *envp,
             registers_t *regs);

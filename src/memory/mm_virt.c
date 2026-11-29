@@ -121,6 +121,64 @@ static inline void addr_split(uint64_t virt, uint32_t *pml4, uint32_t *pdpt, uin
     *pt   = ((virt) >> 12) & 0x1FF; // 12-20
 }
 
+// TODO: when this is in a loop, we can save finding most page tables every time, as they will be sequential.
+static inline int map_page(physptr_t phys, ptr_t virt, uint64_t pt_flags, uint64_t page_flags, bool zero, mm_t *mm,
+                           physptr_t *phys_out) {
+    int res = 0;
+    if (!phys) {
+        phys = find_next_free_frame();
+        if (!phys) {
+            res = -ENOMEM;
+            goto cleanup;
+        }
+    }
+
+    uint32_t i_pml4, i_pdpt, i_pd, i_pt;
+    uint64_t *pdpt_table, *pd_table, *pt_table;
+
+    addr_split((uint64_t)virt, &i_pml4, &i_pdpt, &i_pd, &i_pt);
+
+    // Search for a page directory pointer table; create if not found
+    if (!(((uint64_t *)mm->pml4)[i_pml4] & PAGE_FLAG_PRESENT)) {
+        // Allocate a new page directory pointer table and add it to the pml4 table
+        pdpt_table                     = alloc_paging_node();
+        ((uint64_t *)mm->pml4)[i_pml4] = (virt_to_phys((uint64_t)pdpt_table) | pt_flags);
+    } else {
+        // Retrieve the page directory pointer table, making sure to discard unnecessary bits.
+        pdpt_table = (uint64_t *)phys_to_virt((uint64_t)((uint64_t *)mm->pml4)[i_pml4] & PHYSADDR_MASK);
+    }
+
+    // Search for a page directory table; create if not found
+    if (!(pdpt_table[i_pdpt] & PAGE_FLAG_PRESENT)) {
+        // Allocate a new page directory table and add it to the page directory pointer table
+        pd_table           = alloc_paging_node();
+        pdpt_table[i_pdpt] = (virt_to_phys((uint64_t)pd_table) | pt_flags);
+    } else {
+        // Retrieve the page directory table, making sure to discard unnecessary bits
+        pd_table = (uint64_t *)phys_to_virt((uint64_t)pdpt_table[i_pdpt] & PHYSADDR_MASK);
+    }
+
+    // Search for a page table; create if not found
+    if (!(pd_table[i_pd] & PAGE_FLAG_PRESENT)) {
+        // Allocate a new page table and add it to the page directory table
+        pt_table       = alloc_paging_node();
+        pd_table[i_pd] = (virt_to_phys((uint64_t)pt_table) | pt_flags);
+    } else {
+        // Retrieve the page table, making sure to discard unnecessary bits
+        pt_table = (uint64_t *)phys_to_virt((uint64_t)pd_table[i_pd] & PHYSADDR_MASK);
+    }
+
+    pt_table[i_pt] = ((phys & PHYSADDR_MASK) | page_flags);
+    if (zero) {
+        memset((void *)phys_to_virt(phys), 0, PAGE_LEN);
+    }
+
+    // TODO: if the steps after finding free frame can fail, we must unref that frame
+cleanup:
+    if (res == 0 && phys_out) *phys_out = phys;
+    return res;
+}
+
 // Clears the page table entry for v if the tables exist
 static void _clear_pte_nolock(ptr_t v, mm_t *mm) {
     uint32_t i_pml4, i_pdpt, i_pd, i_pt;
@@ -153,6 +211,12 @@ static void cleanup_frames(ptr_t start, ptr_t failed, mm_t *mm) {
     }
 }
 
+static void cleanup_frames_no_unref(ptr_t start, ptr_t failed, mm_t *mm) {
+    for (ptr_t v = start; v < failed; v += PAGE_LEN) {
+        _clear_pte_nolock(v, mm);
+    }
+}
+
 int vmalloc(void *virt_hint, size_t size, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm) {
     rwsem_acquire_write(&mm->lock);
 
@@ -171,59 +235,17 @@ int vmalloc(void *virt_hint, size_t size, vma_flags_t requested_flags, vm_area_t
 
     bool zero = !!(requested_flags & VMALLOC_ZERO);
 
-    uint32_t i_pml4, i_pdpt, i_pd, i_pt;
-    uint64_t *pdpt_table, *pd_table, *pt_table;
-
     // The entire area is clear
     // Map as many pages as needed to fill the range
     for (ptr_t v = start; v < end; v += PAGE_LEN) {
-        addr_split((uint64_t)v, &i_pml4, &i_pdpt, &i_pd, &i_pt);
+        res = map_page(0ULL, v, pt_flags, page_flags, zero, mm, NULL);
+        if (!res) continue;
 
-        // Search for a page directory pointer table; create if not found
-        if (!(((uint64_t *)mm->pml4)[i_pml4] & PAGE_FLAG_PRESENT)) {
-            // Allocate a new page directory pointer table and add it to the pml4 table
-            pdpt_table                     = alloc_paging_node();
-            ((uint64_t *)mm->pml4)[i_pml4] = (virt_to_phys((uint64_t)pdpt_table) | pt_flags);
-        } else {
-            // Retrieve the page directory pointer table, making sure to discard unnecessary bits.
-            pdpt_table = (uint64_t *)phys_to_virt((uint64_t)((uint64_t *)mm->pml4)[i_pml4] & PHYSADDR_MASK);
-        }
-
-        // Search for a page directory table; create if not found
-        if (!(pdpt_table[i_pdpt] & PAGE_FLAG_PRESENT)) {
-            // Allocate a new page directory table and add it to the page directory pointer table
-            pd_table           = alloc_paging_node();
-            pdpt_table[i_pdpt] = (virt_to_phys((uint64_t)pd_table) | pt_flags);
-        } else {
-            // Retrieve the page directory table, making sure to discard unnecessary bits
-            pd_table = (uint64_t *)phys_to_virt((uint64_t)pdpt_table[i_pdpt] & PHYSADDR_MASK);
-        }
-
-        // Search for a page table; create if not found
-        if (!(pd_table[i_pd] & PAGE_FLAG_PRESENT)) {
-            // Allocate a new page table and add it to the page directory table
-            pt_table       = alloc_paging_node();
-            pd_table[i_pd] = (virt_to_phys((uint64_t)pt_table) | pt_flags);
-        } else {
-            // Retrieve the page table, making sure to discard unnecessary bits
-            pt_table = (uint64_t *)phys_to_virt((uint64_t)pd_table[i_pd] & PHYSADDR_MASK);
-        }
-
-        // Finally, set the entry in the page table
-        // printf("mapping 2 %p\n", phys_current);
-        uint64_t phys = find_next_free_frame();
-        if (!phys) {
-            kout(KERNEL_WARN, "vmalloc(): OOM: couldn't find free frame!\n");
-            cleanup_frames(start, v, mm);
-            fsa_free(&_vma_fsa, vma);
-            if (out) *out = NULL;
-            res = -ENOMEM;
-            goto cleanup;
-        }
-        pt_table[i_pt] = ((phys & PHYSADDR_MASK) | page_flags);
-        if (zero) {
-            memset((void *)phys_to_virt(phys), 0, PAGE_LEN);
-        }
+        kout(KERNEL_WARN, "vmalloc(): map_page() failure, res %d\n", res);
+        cleanup_frames(start, v, mm);
+        fsa_free(&_vma_fsa, vma);
+        if (out) *out = NULL;
+        goto cleanup;
 
         // No TLB flush is needed because we are allocating fresh vmem.
     }
@@ -376,48 +398,18 @@ int vmmap(physptr_t phys_start, void *virt_start, size_t len, vma_flags_t reques
 
     vma->flags |= VMA_NON_ANON;
 
-    uint32_t i_pml4, i_pdpt, i_pd, i_pt;
-    uint64_t *pdpt_table, *pd_table, *pt_table;
-
     // The entire area is clear
     // Map as many pages as needed to fill the range
     for (ptr_t v = start; v < end; v += PAGE_LEN) {
-        addr_split((uint64_t)v, &i_pml4, &i_pdpt, &i_pd, &i_pt);
+        uint64_t phys = phys_start + v - start;
+        res           = map_page(phys, v, pt_flags, page_flags, false, mm, NULL);
+        if (!res) continue;
 
-        // Search for a page directory pointer table; create if not found
-        if (!(((uint64_t *)mm->pml4)[i_pml4] & PAGE_FLAG_PRESENT)) {
-            // Allocate a new page directory pointer table and add it to the pml4 table
-            pdpt_table                     = alloc_paging_node();
-            ((uint64_t *)mm->pml4)[i_pml4] = (virt_to_phys((uint64_t)pdpt_table) | pt_flags);
-        } else {
-            // Retrieve the page directory pointer table, making sure to discard unnecessary bits.
-            pdpt_table = (uint64_t *)phys_to_virt((uint64_t)((uint64_t *)mm->pml4)[i_pml4] & PHYSADDR_MASK);
-        }
-
-        // Search for a page directory table; create if not found
-        if (!(pdpt_table[i_pdpt] & PAGE_FLAG_PRESENT)) {
-            // Allocate a new page directory table and add it to the page directory pointer table
-            pd_table           = alloc_paging_node();
-            pdpt_table[i_pdpt] = (virt_to_phys((uint64_t)pd_table) | pt_flags);
-        } else {
-            // Retrieve the page directory table, making sure to discard unnecessary bits
-            pd_table = (uint64_t *)phys_to_virt((uint64_t)pdpt_table[i_pdpt] & PHYSADDR_MASK);
-        }
-
-        // Search for a page table; create if not found
-        if (!(pd_table[i_pd] & PAGE_FLAG_PRESENT)) {
-            // Allocate a new page table and add it to the page directory table
-            pt_table       = alloc_paging_node();
-            pd_table[i_pd] = (virt_to_phys((uint64_t)pt_table) | pt_flags);
-        } else {
-            // Retrieve the page table, making sure to discard unnecessary bits
-            pt_table = (uint64_t *)phys_to_virt((uint64_t)pd_table[i_pd] & PHYSADDR_MASK);
-        }
-
-        // Finally, set the entry in the page table
-        // printf("mapping 2 %p\n", phys_current);
-        uint64_t phys  = phys_start + v - start;
-        pt_table[i_pt] = ((phys & PHYSADDR_MASK) | page_flags);
+        kout(KERNEL_WARN, "vmmap(): map_page() failure (OOM?)\n");
+        cleanup_frames_no_unref(start, v, mm);
+        fsa_free(&_vma_fsa, vma);
+        if (out) *out = NULL;
+        goto cleanup;
 
         // No TLB flush is needed because we are allocating fresh vmem.
     }
@@ -427,6 +419,69 @@ int vmmap(physptr_t phys_start, void *virt_start, size_t len, vma_flags_t reques
 
 cleanup:
     rwsem_release_write(&mm->lock);
+    return res;
+}
+
+int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out) {
+    uint64_t pt_flags, page_flags, start, end;
+    vm_area_t *vma = NULL;
+    int res = _vm_prepare_range_nolock((void *)old_vma->start, old_vma->end - old_vma->start, old_vma->flags, dest,
+                                       &pt_flags, &page_flags, &start, &end, &vma);
+    if (res) {
+        if (res == -ENOMEM) {
+            // Only acceptable error
+            if (out) *out = NULL;
+            return -ENOMEM;
+        }
+        panic("vma_clone_nolock(): _vm_prepare_range_nolock failed (res %d)\n", res);
+    }
+    if (start != old_vma->start || end != old_vma->end || old_vma->end <= old_vma->start) {
+        panic("vma_clone_nolock(): start %p->%p or end %p->%p not proper!\n", old_vma->start, start, old_vma->end, end);
+    }
+    if (old_vma->flags & VMA_NON_ANON) {
+        // Direct map
+        for (ptr_t pos = start; pos < end; pos += PAGE_LEN) {
+            physptr_t old_phys = get_physaddr(pos, src);
+            if (!old_phys) {
+                panic("vma_clone_nolock(): vma not fully mapped at %p!\n", pos);
+            }
+            res = map_page(old_phys, pos, pt_flags, page_flags, false, dest, NULL);
+            if (res) {
+                kout(KERNEL_WARN, "vma_clone_nolock(): map_page() failure, res %d\n", res);
+                cleanup_frames_no_unref(start, pos, dest);
+                fsa_free(&_vma_fsa, vma);
+                vma = NULL;
+                goto cleanup;
+            }
+        }
+    } else {
+        // Copy
+        // TODO: copy-on-write
+        for (ptr_t pos = start; pos < end; pos += PAGE_LEN) {
+            physptr_t phys;
+            res = map_page(0ULL, pos, pt_flags, page_flags, false, dest, &phys);
+            if (res) {
+                kout(KERNEL_WARN, "vma_clone_nolock(): map_page() failure, res %d\n", res);
+                cleanup_frames(start, pos, dest);
+                fsa_free(&_vma_fsa, vma);
+                vma = NULL;
+                goto cleanup;
+            }
+
+            physptr_t old_phys = get_physaddr(pos, src);
+            if (!old_phys) {
+                panic("vma_clone_nolock(): vma not fully mapped at %p!\n", pos);
+            }
+
+            memcpy((void *)phys_to_virt(phys), (void *)phys_to_virt(old_phys), PAGE_LEN);
+        }
+    }
+
+    // TODO: review this as more flags are added
+    vma->flags = old_vma->flags;
+
+cleanup:
+    if (out) *out = vma;
     return res;
 }
 

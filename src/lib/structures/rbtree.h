@@ -30,3 +30,4 @@ rbnode_t *rbtree_find_or_closest_predecessor(rbtree_t *tree, rbnode_t *comparabl
 rbnode_t *rbtree_find_min(rbtree_t *tree);
 rbnode_t *rbtree_find_max(rbtree_t *tree);
 int rbtree_remove(rbtree_t *tree, rbnode_t *remove);
+rbnode_t *rbtree_next(rbnode_t *node);

@@ -121,8 +121,9 @@ task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *
 
     task->kstack_top = (void *)alloc_kstack();
 
-    task->mm      = mm;
-    task->handles = handles;
+    task->mm        = mm;
+    task->mm_to_use = mm;
+    task->handles   = handles;
 
     lock_tasklist();
     if (parent) {
@@ -519,6 +520,40 @@ int execute(const char *path, task_t *task, int argc, char *const *argv, int env
     return 0;
 }
 
+extern void fork_child_hook(void);
+
 void task_fork(task_t *task, registers_t *regs) {
-    
+    // Independent mm, files, etc.
+
+    mm_t *new_mm                = mm_clone(task->mm);
+    task_handles_t *new_handles = task_handles_clone(task->handles);
+
+    if (!new_mm || !new_handles) {
+        if (new_mm) mm_unref(new_mm);
+        if (new_handles) task_handles_unref(new_handles);
+
+        regs->rax = -ENOMEM;
+        return;
+    }
+
+    task_t *new_task = create_task(task->name, task, new_mm, new_handles);
+    if (!new_task) {
+        mm_unref(new_mm);
+        task_handles_unref(new_handles);
+    }
+
+    // Point to the bottom of the regs struct in the stack; equivalent to (uint64_t)kstack_top - sizeof(registers_t)
+    registers_t *child_regs = (registers_t *)new_task->kstack_top - 1;
+    *child_regs             = *regs;
+    child_regs->rax         = 0; // fork() returns 0 to the child
+
+    uint64_t *sp = (uint64_t *)child_regs;
+    *--sp        = (uint64_t)fork_child_hook; // kcontext_resume returns here
+    for (int i = 0; i < 6; i++) *--sp = 0;    // rbp, rbx, r12-r15
+    new_task->thread_state.rsp = (uint64_t)sp;
+
+    task_ready_safe(new_task);
+
+    regs->rax = new_task->tid;
+    return;
 }

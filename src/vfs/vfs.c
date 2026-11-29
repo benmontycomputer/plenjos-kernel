@@ -20,6 +20,11 @@ int vfs_close(vfs_handle_t *f) {
         return -EINVAL;
     }
 
+    int old_refs = atomic_fetch_sub(&f->ref_cnt, 1);
+    if (old_refs > 1) {
+        return 0;
+    }
+
     fscache_node_t *backing_node = f->backing_node;
     int res                      = 0;
 
@@ -131,6 +136,7 @@ static int vfs_helper_create_handle(fscache_node_t *node, access_t access, vfs_h
     fscache_node_ref(node);
 
     handle->access = access;
+    handle->ref_cnt = 1;
 
     // TODO: implement this properly?
     memset(handle->instance_data, 0, sizeof(handle->instance_data));
@@ -139,6 +145,10 @@ static int vfs_helper_create_handle(fscache_node_t *node, access_t access, vfs_h
     // No final lock check needed; that's done in fscache_node_ref
 
     return 0;
+}
+
+int vfs_handle_ref(vfs_handle_t *handle) {
+    return atomic_fetch_add(&handle->ref_cnt, 1);
 }
 
 // If out is NULL, we just check for existence and permissions

@@ -17,7 +17,7 @@
     push rax
 %endmacro
 
-%macro isr_restore_ctx 0
+%macro isr_restore_ctx_and_iretq 0
     ; Restore general-purpose registers
     pop rax
     pop rbx
@@ -34,6 +34,9 @@
     pop r13
     pop r14
     pop r15
+
+    add rsp, 16
+    iretq
 %endmacro
 
 %macro isr_err_stub 1
@@ -50,12 +53,7 @@ isr_stub_%+%1:
     cld                  ; Clear the direction flag
     call exception_handler     ; Call the interrupt handler
 
-    isr_restore_ctx
-
-    add rsp, 16          ; Remove the interrupt number and the CPU-pushed error code (iretq expects RIP on top)
-
-
-    iretq                ; Return from the interrupt using IRETQ
+    isr_restore_ctx_and_iretq
 %endmacro
 ; if writing for 64-bit, use iretq instead
 %macro isr_no_err_stub 1
@@ -72,12 +70,7 @@ isr_stub_%+%1:
     cld                  ; Clear the direction flag
     call exception_handler     ; Call the interrupt handler
 
-    isr_restore_ctx
-    
-    add rsp, 16         ; Clean up interrupt no and dummy error code
-
-
-    iretq               ; Return from the interrupt using IRETQ (iret values remain intact)
+    isr_restore_ctx_and_iretq
 %endmacro
 
 ; Setup Interrupt Request(IRQ)
@@ -97,12 +90,7 @@ isr_stub_%+%2:
 
     call irq_handler
 
-    isr_restore_ctx
-
-    add rsp, 16 ; Clean up interrupt no and dummy error code
-
-
-    iretq                    ; Return from Interrupt
+    isr_restore_ctx_and_iretq
 %endmacro
 
 extern irq_handler
@@ -285,8 +273,8 @@ syscall_entry:
     cld
     call syscall_dispatch
 
-    isr_restore_ctx
+    isr_restore_ctx_and_iretq   ; sysret can fail on non-canonical RIP
 
-    add rsp, 16
-
-    iretq                       ; sysret can fail on non-canonical RIP
+global fork_child_hook
+fork_child_hook:
+    isr_restore_ctx_and_iretq

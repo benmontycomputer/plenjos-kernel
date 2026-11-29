@@ -2,19 +2,20 @@
 #include "lib/stdio.h"
 #include "memory/kmalloc.h"
 #include "task.h"
+#include "vfs/fscache.h"
 
 #define DEFAULT_FDS 64
 
 static fixed_size_allocator_t _task_handles_fsa = FSA_DEFAULT(sizeof(task_handles_t));
 
-task_handles_t *task_handles_new(void) {
+static task_handles_t *_task_handles_new(int fds_max) {
     task_handles_t *handles = fsa_alloc(&_task_handles_fsa);
     if (!handles) {
         kout(KERNEL_WARN, "task_handles_new(): fsa_alloc() failed (OOM?)\n");
         return NULL;
     }
 
-    handles->fds_max = DEFAULT_FDS;
+    handles->fds_max = fds_max;
 
     size_t fds_size = sizeof(vfs_handle_t *) * handles->fds_max;
 
@@ -30,6 +31,10 @@ task_handles_t *task_handles_new(void) {
     handles->lock    = (rwsem_t)RWSEM_INIT;
 
     return handles;
+}
+
+task_handles_t *task_handles_new(void) {
+    return _task_handles_new(DEFAULT_FDS);
 }
 
 vfs_handle_t *task_handles_get_fd(task_handles_t *handles, int fd) {
@@ -123,4 +128,25 @@ int task_handles_unref(task_handles_t *handles) {
     }
 
     return prev;
+}
+
+task_handles_t *task_handles_clone(task_handles_t *old) {
+    task_handles_t *new = _task_handles_new(old->fds_max);
+
+    if (!new) {
+        return NULL;
+    }
+
+    rwsem_acquire_read(&old->lock);
+
+    for (int i = 0; i < old->fds_max; i++) {
+        if (old->fds[i]) {
+            vfs_handle_ref(old->fds[i]);
+            new->fds[i] = old->fds[i];
+        }
+    }
+
+    rwsem_release_read(&old->lock);
+
+    return new;
 }

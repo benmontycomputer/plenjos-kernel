@@ -1,13 +1,13 @@
+#include "errno.h"
 #include "graphics/draw.h"
 #include "libshell/libshell.h"
-#include "plenjos/dev/fb.h"
-#include "plenjos/dev/kbd.h"
 #include "stddef.h"
 #include "stdio.h"
 #include "stdlib.h"
 #include "string.h"
 #include "sys/syscall.h"
 #include "uconsole.h"
+#include "unistd.h"
 
 #include <stdint.h>
 
@@ -16,9 +16,9 @@ const char teststr_shell[] = "\ntest!!!\n\n\0";
 // char buffer[3];
 
 static char cmdbuffer[CMD_BUFFER_MAX];
-static char toks[CMD_TOKS_MAX][CMD_BUFFER_MAX] = { "" };
-static int cmd_buffer_i                        = 0;
-static int toks_count                          = 0;
+static char toks[CMD_TOKS_MAX + 1][CMD_BUFFER_MAX] = { "" };
+static int cmd_buffer_i                            = 0;
+static int toks_count                              = 0;
 
 static char cmd_history[40][CMD_BUFFER_MAX];
 static int cmd_history_count = 0;
@@ -31,7 +31,7 @@ static void split_cmd(const char *cmd) {
     int tok   = 0;
     int i_tok = 0;
 
-    for (size_t i = 0; *cmd; cmd++ /* i is incremented within the loop */) {
+    for (size_t i = 0; *cmd && tok < CMD_TOKS_MAX; cmd++ /* i is incremented within the loop */) {
         if (*cmd == ' ') {
             if (i == 0 || *(cmd - 1) == '\\') {
                 toks[tok][i_tok] = *cmd;
@@ -176,24 +176,25 @@ static bool process_cmd(const char *cmd) {
             printf("mount failed (errno %d)\n", res);
         }
     } else if (toks[0][0] != 0) {
-        // printf("Unknown command: %s\n", toks[0]);
-        FILE *f = fopen(toks[0], "r");
-        if (!f) {
-            printf("Unknown command: %s\n", toks[0]);
-        } else {
+        pid_t fork_res = fork();
+
+        if (fork_res == -1) {
+            printf("fork failed with errno %d\n", errno);
+        } else if (fork_res == 0) {
             char **argv = malloc((toks_count + 1) * sizeof(char *));
             for (int i = 0; i < toks_count; i++) {
                 argv[i] = toks[i];
             }
             argv[toks_count] = NULL;
-            char *envp[] = { "LINES=24", "COLUMNS=80", NULL };
 
-            // TODO: actual LINES and columns values
+            execvp(toks[0], argv);
 
-            fclose(f);
-            pid_t tid = syscall_exec(toks[0], argv, envp, toks_count, 2);
+            if (errno == EACCES) printf("permission denied: %s\n", toks[0]);
+            else if (errno == ENOENT) printf("no such file or directory: %s\n", toks[0]);
+            else printf("unknown error %d: %s\n", errno, toks[0]);
             free(argv);
-            syscall_waittid(tid);
+        } else {
+            syscall_waittid(fork_res);
         }
     }
 

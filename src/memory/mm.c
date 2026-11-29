@@ -89,6 +89,36 @@ mm_t *mm_new() {
     return mm;
 }
 
+mm_t *mm_clone(mm_t *mm) {
+    mm_t *new_mm = mm_new();
+
+    if (!new_mm) {
+        return NULL;
+    }
+
+    rwsem_acquire_read(&mm->lock);
+
+    rbnode_t *node = rbtree_find_min(&mm->tree);
+    while (node) {
+        vm_area_t *vma_old = (vm_area_t *)node;
+
+        vm_area_t *vma;
+        int res = vma_clone_nolock(vma_old, new_mm, mm, &vma);
+        if (res) {
+            mm_unref(new_mm);
+            new_mm = NULL;
+            goto cleanup;
+        }
+        rbtree_insert(&new_mm->tree, &vma->node);
+
+        node = rbtree_next(node);
+    }
+
+cleanup:
+    rwsem_release_read(&mm->lock);
+    return new_mm;
+}
+
 int mm_ref(mm_t *mm) {
     return atomic_fetch_add(&mm->ref_cnt, 1);
 }
