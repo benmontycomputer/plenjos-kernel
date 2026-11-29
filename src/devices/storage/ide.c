@@ -36,46 +36,40 @@ struct ide_channel legacy_ide_channels[2] = {
      .ctrl_base   = IDE_PRIMARY_CTRL_BASE,
      .irq_no      = 14,
      .last_status = 0,
-     .lock        = MUTEX_INIT,
+     .lock        = EXCL_LOCK_INIT,
      .irq_done    = COMPLETION_INIT,
      .selected    = -1 },
     { .cmd_base    = IDE_SECONDARY_CMD_BASE,
      .ctrl_base   = IDE_SECONDARY_CTRL_BASE,
      .irq_no      = 15,
      .last_status = 0,
-     .lock        = MUTEX_INIT,
+     .lock        = EXCL_LOCK_INIT,
      .irq_done    = COMPLETION_INIT,
      .selected    = -1 },
 };
 
 static void ide_lock_channel(struct ide_channel *channel) {
-    mutex_lock(&channel->lock);
+    excl_lock_acquire(&channel->lock);
 }
 
 static void ide_unlock_channel(struct ide_channel *channel) {
-    mutex_unlock(&channel->lock);
+    excl_lock_release(&channel->lock);
 }
 
-int ide_lock_bus(struct ide_device *dev) {
+void ide_lock_bus(struct ide_device *dev) {
     if (!dev || !dev->channel) {
         kout(KERNEL_PANIC, "Kernel Programming Error: ide_lock_bus called with NULL device or channel\n");
-        return -1; // Invalid device
     }
 
     ide_lock_channel(dev->channel);
-
-    return 0;
 }
 
-int ide_unlock_bus(struct ide_device *dev) {
+void ide_unlock_bus(struct ide_device *dev) {
     if (!dev || !dev->channel) {
         kout(KERNEL_PANIC, "Kernel Programming Error: ide_unlock_bus called with NULL device or channel\n");
-        return -1; // Invalid device
     }
 
     ide_unlock_channel(dev->channel);
-
-    return 0;
 }
 
 static enum ata_device_type ide_probe_device(struct ide_channel *channel, int drive_no, struct ide_device *dev) {
@@ -232,7 +226,7 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
     }
     case ATADEV_PATA: {
         read_sectors  = pata_read_sectors_func;
-        write_sectors = NULL; // TODO: implement
+        write_sectors = pata_write_sectors_func;
         break;
     }
     default: {
@@ -251,8 +245,10 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
 static void ide_irq_routine(registers_t *regs, void *data) {
     struct ide_channel *channel = (struct ide_channel *)data;
 
-    if (!mutex_is_locked(&channel->lock)) {
-        // Spurious IRQ?
+    if (!excl_lock_is_locked(&channel->lock)) {
+        // Spurious IRQ? Still clear it
+        inb(channel->cmd_base + ATA_REG_STATUS);
+        apic_send_eoi();
         kout(KERNEL_WARN,
              "KERNEL ERROR/WARN: IDE bus w/ IRQ %d isn't locked, but an IRQ was fired. Spurious IRQ or programming "
              "error?\n",
@@ -295,10 +291,9 @@ void ide_init() {
 }
 
 // This also serves to lock the bus (as long as 0 is returned)
-int ide_select_bus(struct ide_device *dev) {
+void ide_select_bus(struct ide_device *dev) {
     if (!dev || !dev->channel) {
         kout(KERNEL_PANIC, "Kernel Programming Error: ide_select_bus called with NULL device or channel\n");
-        return -1; // Invalid device
     }
 
     // Valid legacy IDE channel
@@ -313,13 +308,8 @@ int ide_select_bus(struct ide_device *dev) {
 
         dev->channel->selected = dev->drive_no;
     }
-
-    return 0;
 }
 
-// I'm pretty sure the following comment is not true
-// TODO: by allowing interrupts to run, this actually causes code to jump into an interrupt handler with rsp set to the
-// tss stack for the core, which is somewhere above the current stack, so the stack **will** get corrupted
 void ide_wait_for_irq(struct ide_device *dev) {
     wait_for_completion(&dev->channel->irq_done);
 }

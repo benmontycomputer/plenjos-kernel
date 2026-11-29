@@ -23,9 +23,11 @@ struct ide_device;
 #define ATA_REG_STATUS   7
 #define ATA_REG_COMMAND  7
 
-#define ATA_CMD_IDENTIFY         0xEC
-#define ATA_CMD_IDENTIFY_PACKET  0xA1
-#define ATA_CMD_READ_SECTORS_EXT 0x24
+#define ATA_CMD_IDENTIFY          0xEC
+#define ATA_CMD_IDENTIFY_PACKET   0xA1
+#define ATA_CMD_READ_SECTORS_EXT  0x24
+#define ATA_CMD_WRITE_SECTORS_EXT 0x34
+#define ATA_CMD_FLUSH_CACHE_EXT   0xEA
 
 #define ATA_CMD_PACKET 0xA0
 

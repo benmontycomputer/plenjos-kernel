@@ -38,10 +38,6 @@ struct ide_device;
 // Read drive parameters (rarely needed)
 #define ATAPI_COMMAND_MODE_SENSE_10 0x5A // 5Ah 00h 00h 00h 00h 00h 00h 00h 20h 00h
 
-// Make sure to select the device and lock the bus first!
-int atapi_send_packet_command(struct ide_device *dev, const uint8_t *packet, size_t packet_len, void *buffer,
-                              size_t buffer_len, int is_write, int is_dma);
-
 // https://web.archive.org/web/20221119212108/https://node1.123dok.com/dt01pdf/123dok_us/001/139/1139315.pdf.pdf?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=7PKKQ3DUV8RG19BL%2F20221119%2F%2Fs3%2Faws4_request&X-Amz-Date=20221119T211954Z&X-Amz-SignedHeaders=host&X-Amz-Expires=600&X-Amz-Signature=c4154afd7a42db51d05db14370b8e885c3354c14cb66986bffcfd1a9a0869ee2
 struct atapi_identify {
     /**

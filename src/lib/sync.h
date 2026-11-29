@@ -81,6 +81,10 @@ void wq_sleep_locked(wait_queue_t *wq);
 
 void excl_lock_acquire(excl_lock_t *lock);
 void excl_lock_release(excl_lock_t *lock);
+// Not thread-safe or race-safe in any way
+static inline bool excl_lock_is_locked(excl_lock_t *lock) {
+    return lock->held;
+}
 
 /**
  * rwsem has wait queues and allows for sleeping, etc. while holding lock. It should only be called from a task context.

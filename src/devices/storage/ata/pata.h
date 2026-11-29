@@ -1,10 +1,5 @@
 #pragma once
 
-#include "ata.h"
-#include "devices/storage/drive.h"
-#include "kernel.h"
-
-#include <stddef.h>
 #include <stdint.h>
 
 struct ide_device;

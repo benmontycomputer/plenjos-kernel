@@ -1,12 +1,9 @@
 #include "atapi.h"
 
-#include "arch/x86_64/apic/ioapic.h"
-#include "arch/x86_64/common.h"
 #include "ata.h"
 #include "devices/io/ports.h"
 #include "devices/storage/ide.h"
 #include "lib/stdio.h"
-#include "memory/kmalloc.h"
 
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -23,100 +20,68 @@ int atapi_parse_identify(struct ide_device *dev) {
 }
 
 // Make sure to select the device and lock the bus first!
-int atapi_send_packet_command(struct ide_device *dev, const uint8_t *packet, size_t packet_len, void *buffer,
-                              size_t buffer_len, int is_write, int is_dma) {
-    int res = 0;
-
-    bool interrupts_were_enabled = are_interrupts_enabled();
-
-    uint32_t *prev_low_dwords = NULL;
-
-    if (!interrupts_were_enabled) {
-        if (dev->drive.irq != (uint32_t)-1) {
-            prev_low_dwords = kmalloc_heap(sizeof(uint32_t) * 128);
-            if (!prev_low_dwords) {
-                kout(KERNEL_SEVERE_FAULT, "OOM Error: unable to allocate memory for IOAPIC masks backup\n");
-                return -1;
-            }
-            ioapic_mask_all_except(dev->drive.irq, prev_low_dwords, 128);
-        }
-
-        asm volatile("sti");
-    }
-
+static int atapi_send_packet_command(struct ide_device *dev, const uint8_t *packet, size_t packet_len, void *buffer,
+                                     size_t buffer_len, int is_write, int is_dma) {
     // Implementation to send ATAPI PACKET command with the given packet
     if (packet_len % 2) {
         // Packet length must be even
         kout(KERNEL_PANIC, "Kernel Programming Error: ATAPI packet length must be even\n");
-        res = -1;
-        goto cleanup;
+        return -EINVAL;
     }
 
     if (atomic_load_explicit(&dev->channel->irq_done.cnt, memory_order_acquire) != 0) {
-        kout(KERNEL_SEVERE_FAULT,
+        kout(KERNEL_PANIC,
              "Kernel Programming Error: ATAPI send_packet_command called while IRQ processing is ongoing\n");
-        res = -1;
-        goto cleanup;
+        // TODO: EIO or EBUSY? Either way, I think we should just panic and not return anyways
+        return -EIO;
     }
 
     if (buffer && (uint64_t)buffer % 2 != 0) {
         kout(KERNEL_PANIC, "Kernel Programming Error: ATAPI data buffer must be word-aligned\n");
-        res = -1;
-        goto cleanup;
+        return -EINVAL;
     }
 
     outb(dev->channel->cmd_base + ATA_REG_FEATURES, is_dma ? 0x01 : 0x00); // Enable DMA if is_dma
 
     // Sectorcount and LBA low registers are currently unused. Send max_byte_count in LBA mid and high.
-    uint16_t max_byte_count = (uint16_t)((buffer_len > 0xFFFF) ? 0xFFFF : buffer_len);
+    // Cap at 0xFFFE (not 0xFFFF) because byte count must be even
+    uint16_t max_byte_count = (uint16_t)((buffer_len > 0xFFFE) ? 0xFFFE : buffer_len);
     outb(dev->channel->cmd_base + ATA_REG_LBA1, (uint8_t)(max_byte_count & 0xFF));        // LBA mid
     outb(dev->channel->cmd_base + ATA_REG_LBA2, (uint8_t)((max_byte_count >> 8) & 0xFF)); // LBA high
 
     outb(dev->channel->cmd_base + ATA_REG_COMMAND, ATA_CMD_PACKET); // PACKET command
+    inb(dev->channel->ctrl_base);                                   // 400ns delay
+    inb(dev->channel->ctrl_base);
+    inb(dev->channel->ctrl_base);
+    inb(dev->channel->ctrl_base);
 
-    // Wait for an IRQ, or wait for BSY to clear and DRQ to set
-    // For simplicity, we'll just poll here (not ideal)
-
-    /* ide_wait_for_irq(dev);
-    uint8_t status = atomic_load_explicit(&dev->channel->last_status, memory_order_acquire);
-    atomic_fetch_sub_explicit(&dev->channel->irq_cnt, 1, memory_order_release);
-
-    if (status & ATA_SR_DF) {
-        // TODO: Handle device fault
-        printf("Error: ATAPI device reported fatal device error after PACKET command\n");
-        return -1;
+    // Only "interrupt DRQ" drives interrupt when ready for the packet; consume the IRQ so the loop doesn't consume it
+    if (((dev->identify_raw[0] >> 5) & 0x3) == 1) {
+        ide_wait_for_irq(dev);
     }
 
-    if (status & ATA_SR_ERR) {
-        printf("Error: ATAPI device reported error after PACKET command\n");
-        return -1;
-    } */
-
+    // Wait for an IRQ, or wait for BSY to clear and DRQ to set
     int status;
 
     if ((status = ata_wait_bsy_read_status(dev->channel->cmd_base)) < 0) {
         kout(KERNEL_EXTERNAL_FAULT, "Error: ATAPI device did not clear BSY after PACKET command\n");
-        res = -1;
-        goto cleanup;
+        return -EIO;
     }
 
     if (status & ATA_SR_DF) {
         // TODO: Handle device fault
         kout(KERNEL_EXTERNAL_FAULT, "Error: ATAPI device reported fatal device error after PACKET command\n");
-        res = -1;
-        goto cleanup;
+        return -EIO;
     }
 
     if (status & ATA_SR_ERR) {
         kout(KERNEL_EXTERNAL_FAULT, "Error: ATAPI device reported error after PACKET command\n");
-        res = -1;
-        goto cleanup;
+        return -EIO;
     }
 
     if (ata_wait_drq(dev->channel->cmd_base) != 0) {
         kout(KERNEL_EXTERNAL_FAULT, "Error: ATAPI device errored or did not set DRQ after PACKET command\n");
-        res = -1;
-        goto cleanup;
+        return -EIO;
     }
 
     for (size_t i = 0; i < packet_len; i += 2) {
@@ -135,8 +100,7 @@ int atapi_send_packet_command(struct ide_device *dev, const uint8_t *packet, siz
 
         if (status & ATA_SR_ERR) {
             kout(KERNEL_EXTERNAL_FAULT, "Error: ATAPI device reported error after PACKET command\n");
-            res = -1;
-            goto cleanup;
+            return -EIO;
         }
 
         if (!(status & ATA_SR_BSY) && !(status & ATA_SR_DRQ)) {
@@ -153,6 +117,10 @@ int atapi_send_packet_command(struct ide_device *dev, const uint8_t *packet, siz
         uint8_t lba1       = inb(dev->channel->cmd_base + ATA_REG_LBA1);
         uint8_t lba2       = inb(dev->channel->cmd_base + ATA_REG_LBA2);
         uint16_t bytecount = ((uint16_t)lba2 << 8) | (uint16_t)lba1;
+        if (bytecount % 2 || bytecount > buffer_len) {
+            kout(KERNEL_EXTERNAL_FAULT, "Error: ATAPI: unexpected byte count %u\n", bytecount);
+            return -EIO;
+        }
         uint16_t wordcount = bytecount / 2; // Round up to words
 
         if (bytecount % 2) {
@@ -162,32 +130,20 @@ int atapi_send_packet_command(struct ide_device *dev, const uint8_t *packet, siz
         if (wordcount > 0) {
             if (is_write) {
                 // Write data to device
-                for (uint16_t i = 0; i < wordcount; i++) {
-                    uint16_t word = ((uint16_t *)buffer)[i];
-                    outw(dev->channel->cmd_base + ATA_REG_DATA, word);
-                }
+                outsw_rep(dev->channel->cmd_base + ATA_REG_DATA, buffer, wordcount);
             } else {
                 // Read data from device
-                for (uint16_t i = 0; i < wordcount; i++) {
-                    uint16_t word           = inw(dev->channel->cmd_base + ATA_REG_DATA);
-                    ((uint16_t *)buffer)[i] = word;
-                }
+                insw_rep(dev->channel->cmd_base + ATA_REG_DATA, buffer, wordcount);
             }
         }
+
+        buffer      = (uint8_t *)buffer + bytecount;
+        buffer_len -= bytecount;
     }
 
     atomic_store_explicit(&dev->channel->last_status, 0, memory_order_release);
 
-cleanup:
-    if (interrupts_were_enabled == 0) {
-        asm volatile("cli");
-    }
-
-    if (prev_low_dwords) {
-        ioapic_restore_masks(prev_low_dwords, 128);
-        kfree_heap(prev_low_dwords);
-    }
-    return res;
+    return 0;
 }
 
 // We don't strictly need to lock the bus here; this is called during initialization. However, our select function does
@@ -195,20 +151,15 @@ cleanup:
 int atapi_ready_device(struct ide_device *dev) {
     // Implementation to ready the ATAPI device (e.g., check status, wait for readiness)
 
-    int res = ide_select_bus(dev);
-
-    if (res != 0) {
-        kout(KERNEL_EXTERNAL_FAULT, "Error: could not select bus for ATAPI device\n\n");
-        goto finally;
-    }
+    ide_select_bus(dev);
 
     /* 1. IDENTIFY PACKET has already been handled and parsed */
 
     /* 2. INQUIRY command */
     uint8_t inquiry_packet[12] = { ATAPI_COMMAND_INQUIRY, 0, 0, 0, 0x24, 0, 0, 0, 0, 0, 0, 0 };
     uint8_t inquiry_buffer[36] = { 0 };
-    res = atapi_send_packet_command(dev, inquiry_packet, sizeof(inquiry_packet), inquiry_buffer, sizeof(inquiry_buffer),
-                                    0, 0);
+    int res                    = atapi_send_packet_command(dev, inquiry_packet, sizeof(inquiry_packet), inquiry_buffer,
+                                                           sizeof(inquiry_buffer), 0, 0);
     if (res != 0) {
         kout(KERNEL_EXTERNAL_FAULT, "Error: INQUIRY command failed for ATAPI device\n");
         goto finally;
@@ -274,11 +225,7 @@ int atapi_ready_device(struct ide_device *dev) {
     }
 
 finally:
-    int unlock_res = ide_unlock_bus(dev);
-    if (unlock_res != 0) {
-        kout(KERNEL_EXTERNAL_FAULT, "Error: could not unlock bus for ATAPI device\n");
-        res = unlock_res;
-    }
+    ide_unlock_bus(dev);
 
     kout(KERNEL_INFO, "\n");
     return res;
@@ -289,48 +236,50 @@ ssize_t atapi_read_sectors_func(struct DRIVE *drive, uint64_t lba, size_t sector
 
     if (!dev) {
         kout(KERNEL_PANIC, "Error: DRIVE internal_data is NULL in atapi_read_sectors_func\n");
-        return -1;
+        return -EIO;
     }
 
     if (sectors == 0) {
         return 0;
     }
 
-    int res = ide_select_bus(dev);
-    if (res != 0) {
-        kout(KERNEL_EXTERNAL_FAULT, "Error: could not select bus for ATAPI device\n");
-        return -1;
-    }
+    ide_select_bus(dev);
 
     uint32_t bytes_per_sector = drive->logical_sector_size;
-    size_t total_bytes        = sectors * bytes_per_sector;
-    uint32_t sector_count     = (uint32_t)sectors;
+    size_t total_bytes        = 0;
+    while (sectors > 0) {
+        uint32_t cur_sectors = sectors > 0xFFFE ? 0xFFFE : (uint32_t)sectors;
+        size_t cur_bytes     = cur_sectors * bytes_per_sector;
 
-    // Construct READ(10) packet
-    uint8_t read_packet[12] = { ATAPI_COMMAND_READ_10,
-                                0,
-                                (uint8_t)((lba >> 24) & 0xFF),
-                                (uint8_t)((lba >> 16) & 0xFF),
-                                (uint8_t)((lba >> 8) & 0xFF),
-                                (uint8_t)(lba & 0xFF),
-                                0,
-                                (uint8_t)((sector_count >> 8) & 0xFF),
-                                (uint8_t)(sector_count & 0xFF),
-                                0,
-                                0,
-                                0 };
+        // Construct READ(10) packet
+        uint8_t read_packet[12] = { ATAPI_COMMAND_READ_10,
+                                    0,
+                                    (uint8_t)((lba >> 24) & 0xFF),
+                                    (uint8_t)((lba >> 16) & 0xFF),
+                                    (uint8_t)((lba >> 8) & 0xFF),
+                                    (uint8_t)(lba & 0xFF),
+                                    0,
+                                    (uint8_t)((cur_sectors >> 8) & 0xFF),
+                                    (uint8_t)(cur_sectors & 0xFF),
+                                    0,
+                                    0,
+                                    0 };
 
-    // printf("ATAPI READ(10): LBA=%p, Sector Count=%u, Total Bytes=%lu\n", (void *)lba, sector_count, total_bytes);
-    res = atapi_send_packet_command(dev, read_packet, sizeof(read_packet), buffer, total_bytes, 0, 0);
+        int res = atapi_send_packet_command(dev, read_packet, sizeof(read_packet), buffer, cur_bytes, 0, 0);
+        if (res != 0) {
+            ide_unlock_bus(dev);
+            kout(KERNEL_EXTERNAL_FAULT,
+                 "Error: READ(10) command failed for ATAPI device (reading from lba %p, %lu sectors)\n", (void *)lba,
+                 sectors);
+            return res;
+        }
 
-    ide_unlock_bus(dev);
-
-    if (res != 0) {
-        kout(KERNEL_EXTERNAL_FAULT,
-             "Error: READ(10) command failed for ATAPI device (reading from lba %p, %lu sectors)\n", (void *)lba,
-             sectors);
-        return -1;
+        lba         += cur_sectors;
+        sectors     -= cur_sectors;
+        buffer       = (uint8_t *)buffer + cur_bytes;
+        total_bytes += cur_bytes;
     }
 
+    ide_unlock_bus(dev);
     return (ssize_t)total_bytes;
 }

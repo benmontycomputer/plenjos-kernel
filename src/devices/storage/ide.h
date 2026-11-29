@@ -56,7 +56,7 @@ struct ide_channel {
     // most cases, as that can clear another pending IRQ.
     atomic_uchar last_status;
 
-    mutex lock;
+    excl_lock_t lock;
     completion_t irq_done;
     int selected; // -1 = none, 0 = master, 1 = slave
 };
@@ -91,11 +91,11 @@ struct ide_device {
 
 void ide_init(void);
 
-int ide_lock_bus(struct ide_device *dev);
-int ide_unlock_bus(struct ide_device *dev);
+void ide_lock_bus(struct ide_device *dev);
+void ide_unlock_bus(struct ide_device *dev);
 
 // This also serves to lock the bus (as long as 0 is returned)
-int ide_select_bus(struct ide_device *dev);
+void ide_select_bus(struct ide_device *dev);
 void ide_wait_for_irq(struct ide_device *dev);
 
 #endif // __KERNEL_SUPPORT_DEV_STORAGE_IDE
