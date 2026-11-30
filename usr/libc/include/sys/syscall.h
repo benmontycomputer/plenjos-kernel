@@ -4,6 +4,7 @@
 #include "plenjos/dev/fb.h"
 #include "plenjos/dev/kbd.h"
 #include "plenjos/dirent.h"
+#include "plenjos/stat.h"
 #include "plenjos/syscall.h"
 #include "plenjos/types.h"
 #include "types.h"
@@ -20,6 +21,10 @@ off_t syscall_lseek(int fd, off_t offset, int whence);
 ssize_t syscall_getdents(int fd, struct plenjos_dirent *buf, size_t nbytes);
 
 int syscall_close(int fd);
+
+int syscall_stat(const char *restrict path, struct stat *restrict buf);
+int syscall_lstat(const char *restrict path, struct stat *restrict buf);
+int syscall_fstat(int fd, struct stat *buf);
 
 uint64_t syscall_get_fb(fb_info_t *out_fb_info);
 

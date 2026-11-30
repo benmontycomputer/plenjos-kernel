@@ -14,7 +14,18 @@ static int syscall_routine_stat_from_handle(vfs_handle_t *handle, uint64_t out_s
 
     fscache_node_t *node = handle->backing_node;
 
-    res = copy_to_user_buf((void *)out_stat_ptr, &node->stat, sizeof(struct kstat), false, mm);
+    struct stat converted;
+    memset(&converted, 0, sizeof(converted)); /* stop information leak from padding bytes that compiler may not clear */
+    struct kstat internal = node->stat;
+
+    converted.st_dev  = internal.dev;
+    converted.st_mode = internal.mode;
+    converted.st_uid  = internal.uid;
+    converted.st_gid  = internal.gid;
+    converted.st_rdev = internal.rdev;
+    converted.st_size = internal.size;
+
+    res = copy_to_user_buf((void *)out_stat_ptr, &converted, sizeof(converted), false, mm);
     if (res < 0) {
         return res;
     }

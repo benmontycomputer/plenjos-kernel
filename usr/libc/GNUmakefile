@@ -3,6 +3,8 @@ CC      = x86_64-elf-gcc
 AR      = x86_64-elf-ar
 LD      = x86_64-elf-ld
 CFLAGS  = -m64 -ffreestanding -g -O2 -Wall -Wextra -fno-builtin -mno-mmx -mno-sse -mno-sse2 -fPIC -MMD -MP -I include -I ../../include
+# Never fall back to the host's headers; keep only the compiler's own, searched after ours
+CFLAGS += -nostdinc -isystem $(shell $(CC) -print-file-name=include)
 ASMFLAGS = -m64 -ffreestanding -g -O2 -Wall -fPIC
 OBJCOPY = x86_64-elf-objcopy
 

@@ -16,6 +16,7 @@ usr/libc/crt
 usr/libplenja/bin
 usr/libplenja/lib
 usr/libplenja/obj
+usr/libplenja/include
 
 usr/shell/bin
 usr/shell/lib

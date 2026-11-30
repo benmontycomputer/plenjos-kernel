@@ -9,6 +9,8 @@ LD = $(TOOLCHAIN_PREFIX)ld
 CFLAGS   = -m64 -ffreestanding -fno-builtin -fno-stack-protector -g -O2 -Wall -Wextra \
            -mno-mmx -mno-sse -mno-sse2 -fPIC -MMD -MP
 CPPFLAGS = -I fs -I str -isystem ../libc/include -I ../../include
+# Never fall back to the host's headers; keep only the compiler's own, searched after libc's
+CPPFLAGS += -nostdinc -isystem $(shell $(CC) -print-file-name=include)
 
 SRCS    := fs/libplenja-fs.c str/libplenja-str.c
 OBJS    := $(patsubst %.c,obj/%.c.o,$(SRCS))

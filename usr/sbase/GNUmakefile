@@ -5,11 +5,15 @@
 
 # ====== What to build ======
 # Add tools here as your libc becomes able to build them.
-TOOLS := true false echo cat
+TOOLS := true false echo cat ls
 
 # Files from libutil/ and libutf/ that those tools need, without ".c". They go into a static library, so a tool only
 # links the members it uses. For example, echo needs: libutil/eprintf libutil/fshut libutil/putword
-LIB_SRCS := libutil/eprintf libutil/fshut libutil/putword libutil/concat libutil/writeall
+LIB_SRCS := libutil/eprintf libutil/fshut libutil/putword libutil/concat libutil/writeall libutil/ealloc \
+			libutil/eregcomp libutil/reallocarray libutil/human
+
+# All of libutf. A tool still only links the members it uses.
+LIB_SRCS += $(sort $(patsubst upstream/%.c,%,$(wildcard upstream/libutf/*.c)))
 
 # ====== Toolchain ======
 TOOLCHAIN_PREFIX ?= x86_64-elf-
@@ -22,6 +26,8 @@ CFLAGS := -g -O2 -Wall -Wextra -std=gnu11 -m64 -march=x86-64 -fPIE -ffreestandin
 # The defines match upstream's Makefile
 CPPFLAGS := -DPREFIX=\"/usr\" -D_DEFAULT_SOURCE -D_NETBSD_SOURCE -D_BSD_SOURCE -D_XOPEN_SOURCE=700 \
             -D_FILE_OFFSET_BITS=64 -isystem ../libc/include -I ../../include
+# Never fall back to the host's headers; keep only the compiler's own, searched after libc's
+CPPFLAGS += -nostdinc -isystem $(shell $(CC) -print-file-name=include)
 
 LDFLAGS := -nostdlib -nostartfiles -pie -Wl,--dynamic-linker=/usr/lib/ld.so -Wl,-z,max-page-size=0x1000
 LDLIBS  := -L ../libc/lib -lc -lgcc

@@ -80,6 +80,9 @@ override CPPFLAGS := \
     -MMD \
     -MP
 
+# Never fall back to the host's headers; keep only the compiler's own, searched after ours
+override CPPFLAGS += -nostdinc -isystem $(shell $(CC) -print-file-name=include)
+
 # Internal nasm flags that should not be changed by the user.
 override NASMFLAGS := \
     -f elf64 \

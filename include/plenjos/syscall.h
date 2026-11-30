@@ -38,7 +38,7 @@ typedef enum {
     SYSCALL_UNMOUNT,
 
     // Other
-    SYSCALL_MEMMAP = 0x40,
+    SYSCALL_MEMMAP = SYSCALL_FS_LAST + 1,
     SYSCALL_MEMMAP_FROM_BUFFER, // Used for read-only mappings; this might be temporary. These should be protected from
                                 // unmapping.
     SYSCALL_MEMMAP_FILE,

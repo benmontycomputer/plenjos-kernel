@@ -48,6 +48,18 @@ int syscall_close(int fd) {
     return (int)syscall(SYSCALL_CLOSE, (uint64_t)fd, 0, 0, 0, 0, 0);
 }
 
+int syscall_stat(const char *restrict path, struct stat *restrict buf) {
+    return (int)syscall(SYSCALL_STAT, (uint64_t)path, (uint64_t)buf, 0, 0, 0, 0);
+}
+
+int syscall_lstat(const char *restrict path, struct stat *restrict buf) {
+    return (int)syscall(SYSCALL_LSTAT, (uint64_t)path, (uint64_t)buf, 0, 0, 0, 0);
+}
+
+int syscall_fstat(int fd, struct stat *buf) {
+    return (int)syscall(SYSCALL_FSTAT, (uint64_t)fd, (uint64_t)buf, 0, 0, 0, 0);
+}
+
 uint64_t syscall_get_fb(fb_info_t *out_fb_info) {
     return syscall(SYSCALL_GET_FB, (uint64_t)out_fb_info, 0, 0, 0, 0, 0);
 }

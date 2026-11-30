@@ -12,6 +12,8 @@ CFLAGS := -g -Wall -Wextra -pedantic -std=gnu11 -Wno-vla -m64 -march=x86-64 \
            -ffreestanding -fno-stack-protector -O2 -L ../libc/lib -lc
 
 CPPFLAGS := -I ../../include -I src -isystem ../libc/include -isystem ../libplenja/include
+# Never fall back to the host's headers; keep only the compiler's own, searched after libc's
+CPPFLAGS += -nostdinc -isystem $(shell $(CC) -print-file-name=include)
 
 # LD = /usr/local/x86_64-elf/bin/x86_64-elf-ld
 LD = $(TOOLCHAIN_PREFIX)ld
