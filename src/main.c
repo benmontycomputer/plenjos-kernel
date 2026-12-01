@@ -89,51 +89,68 @@ static volatile LIMINE_REQUESTS_END_MARKER LIMINE_END;
 // DO NOT remove or rename these functions, or stuff will eventually break!
 // They CAN be moved to a different .c file.
 
-void *memcpy(void *dest, const void *src, size_t n) {
-    uint8_t *pdest      = (uint8_t *)dest;
-    const uint8_t *psrc = (const uint8_t *)src;
+// Allows 8-byte accesses to memory of any type and alignment
+typedef uint64_t __attribute__((may_alias, aligned(1))) unaligned_u64;
 
-    for (size_t i = 0; i < n; i++) {
-        pdest[i] = psrc[i];
-    }
+void *memcpy(void *dest, const void *src, size_t n) {
+    void *d       = dest;
+    size_t qwords = n / 8;
+    size_t bytes  = n % 8;
+
+    asm volatile("rep movsq" : "+D"(d), "+S"(src), "+c"(qwords) : : "memory");
+    asm volatile("rep movsb" : "+D"(d), "+S"(src), "+c"(bytes) : : "memory");
 
     return dest;
 }
 
 void *memset(void *s, int c, size_t n) {
-    uint8_t *p = (uint8_t *)s;
+    void *d          = s;
+    uint64_t pattern = (uint8_t)c * 0x0101010101010101ULL; // c in every byte
+    size_t qwords    = n / 8;
+    size_t bytes     = n % 8;
 
-    for (size_t i = 0; i < n; i++) {
-        p[i] = (uint8_t)c;
-    }
+    asm volatile("rep stosq" : "+D"(d), "+c"(qwords) : "a"(pattern) : "memory");
+    asm volatile("rep stosb" : "+D"(d), "+c"(bytes) : "a"(pattern) : "memory");
 
     return s;
 }
 
 void *memmove(void *dest, const void *src, size_t n) {
-    uint8_t *pdest      = (uint8_t *)dest;
-    const uint8_t *psrc = (const uint8_t *)src;
+    // Copying forwards is safe unless dest starts inside the source buffer (the subtraction wraps if dest < src)
+    if ((uintptr_t)dest - (uintptr_t)src >= n) {
+        return memcpy(dest, src, n);
+    }
 
-    if (src > dest) {
-        for (size_t i = 0; i < n; i++) {
-            pdest[i] = psrc[i];
-        }
-    } else if (src < dest) {
-        for (size_t i = n; i > 0; i--) {
-            pdest[i - 1] = psrc[i - 1];
-        }
+    // Copy backwards
+    uint8_t *d       = dest;
+    const uint8_t *s = src;
+    while (n >= 8) {
+        n                         -= 8;
+        *(unaligned_u64 *)(d + n)  = *(const unaligned_u64 *)(s + n);
+    }
+    while (n) {
+        n--;
+        d[n] = s[n];
     }
 
     return dest;
 }
 
 int memcmp(const void *s1, const void *s2, size_t n) {
-    const uint8_t *p1 = (const uint8_t *)s1;
-    const uint8_t *p2 = (const uint8_t *)s2;
+    const uint8_t *p1 = s1;
+    const uint8_t *p2 = s2;
 
-    for (size_t i = 0; i < n; i++) {
-        if (p1[i] != p2[i]) {
-            return p1[i] < p2[i] ? -1 : 1;
+    // Skip over equal data 8 bytes at a time
+    while (n >= 8 && *(const unaligned_u64 *)p1 == *(const unaligned_u64 *)p2) {
+        p1 += 8;
+        p2 += 8;
+        n -= 8;
+    }
+
+    // Find the first differing byte, if there is one
+    for (; n; p1++, p2++, n--) {
+        if (*p1 != *p2) {
+            return *p1 < *p2 ? -1 : 1;
         }
     }
 

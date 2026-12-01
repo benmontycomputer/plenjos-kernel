@@ -5,13 +5,16 @@
 #include "plenjos/stat.h"
 #include "syscall.h"
 
-void *memcpy(void *dest, const void *src, size_t n) {
-    uint8_t *pdest      = (uint8_t *)dest;
-    const uint8_t *psrc = (const uint8_t *)src;
+// Allows 8-byte accesses to memory of any type and alignment
+typedef uint64_t __attribute__((may_alias, aligned(1))) unaligned_u64;
 
-    for (size_t i = 0; i < n; i++) {
-        pdest[i] = psrc[i];
-    }
+void *memcpy(void *dest, const void *src, size_t n) {
+    void *d       = dest;
+    size_t qwords = n / 8;
+    size_t bytes  = n % 8;
+
+    asm volatile("rep movsq" : "+D"(d), "+S"(src), "+c"(qwords) : : "memory");
+    asm volatile("rep movsb" : "+D"(d), "+S"(src), "+c"(bytes) : : "memory");
 
     return dest;
 }

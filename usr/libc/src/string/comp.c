@@ -2,14 +2,27 @@
 
 #include <stdint.h>
 
+// Allows 8-byte accesses to memory of any type and alignment
+typedef uint64_t __attribute__((may_alias, aligned(1))) unaligned_u64;
+
 /* Comparison functions */
 
 int memcmp(const void *s1, const void *s2, size_t n) {
-    const uint8_t *p1 = (const uint8_t *)s1;
-    const uint8_t *p2 = (const uint8_t *)s2;
+    const uint8_t *p1 = s1;
+    const uint8_t *p2 = s2;
 
-    for (size_t i = 0; i < n; i++) {
-        if (p1[i] != p2[i]) { return p1[i] < p2[i] ? -1 : 1; }
+    // Skip over equal data 8 bytes at a time
+    while (n >= 8 && *(const unaligned_u64 *)p1 == *(const unaligned_u64 *)p2) {
+        p1 += 8;
+        p2 += 8;
+        n -= 8;
+    }
+
+    // Find the first differing byte, if there is one
+    for (; n; p1++, p2++, n--) {
+        if (*p1 != *p2) {
+            return *p1 < *p2 ? -1 : 1;
+        }
     }
 
     return 0;
