@@ -20,6 +20,17 @@ typedef struct {
     size_t count; // characters produced, including any that didn't fit
 } printf_out_t;
 
+// The flags, field width, and precision of one conversion
+typedef struct {
+    bool left;      // '-'
+    bool plus;      // '+'
+    bool space;     // ' '
+    bool alt;       // '#'
+    bool zero;      // '0'
+    int width;      // 0 if none was given
+    int precision;  // -1 if none was given
+} format_spec_t;
+
 static void out_char(printf_out_t *out, char c) {
     if (out->stream) {
         fputc(c, out->stream);
@@ -29,270 +40,220 @@ static void out_char(printf_out_t *out, char c) {
     out->count++;
 }
 
-static void out_str(printf_out_t *out, const char *str, size_t max_chars) {
-    // Don't use strlen(): with a precision, str needn't be terminated
-    for (size_t i = 0; i < max_chars && str[i]; i++) {
+static void out_chars(printf_out_t *out, const char *str, size_t len) {
+    for (size_t i = 0; i < len; i++) {
         out_char(out, str[i]);
     }
 }
 
-static char hex_indices[] = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f' };
-
-void fprintf_binary(printf_out_t *out, uint64_t binary) {
-    char vals[64];
-
-    int i = 0;
-
-    while (binary || !i) {
-        vals[i++] = hex_indices[binary & 0b1];
-        binary    = binary >> 1;
-    }
-
-    while (i) {
-        out_char(out, vals[--i]);
+static void out_repeat(printf_out_t *out, char c, long times) {
+    for (long i = 0; i < times; i++) {
+        out_char(out, c);
     }
 }
 
-// precision is minimum number of digits to print (pads with leading zeros)
-void fprintf_int(printf_out_t *out, int num, uint16_t min_digits) {
-    uint32_t adj = 0;
+// Writes a prefix (a sign or "0x"), then `zeros` zeros, then the body, all padded out to the field width
+static void out_field(printf_out_t *out, const format_spec_t *spec, const char *prefix, long zeros, const char *body,
+                      size_t len) {
+    size_t prefix_len = strlen(prefix);
+    long padding      = (long)spec->width - (long)(prefix_len + len) - zeros;
+    bool zero_pad     = spec->zero && !spec->left;
 
-    char vals[((8 * sizeof(int)) + 9) / 10] = { 0 };
-
-    if (num < 0) {
-        adj = -num;
-        out_char(out, '-');
-    } else {
-        adj = num;
+    if (!spec->left && !zero_pad) {
+        out_repeat(out, ' ', padding);
     }
-
-    int i = 0;
-
-    while (adj || !i) {
-        vals[i++]  = hex_indices[adj % 10];
-        adj       /= 10;
+    out_chars(out, prefix, prefix_len);
+    if (zero_pad) {
+        out_repeat(out, '0', padding);
     }
-
-    if (min_digits > i) {
-        while (min_digits > i) {
-            vals[i++] = '0';
-        }
-    }
-
-    while (i) {
-        out_char(out, vals[--i]);
+    out_repeat(out, '0', zeros);
+    out_chars(out, body, len);
+    if (spec->left) {
+        out_repeat(out, ' ', padding);
     }
 }
 
-void fprintf_uint(printf_out_t *out, uint32_t num) {
-    uint32_t adj = num;
+static void out_integer(printf_out_t *out, format_spec_t spec, uint64_t value, unsigned base, bool upper,
+                        const char *prefix) {
+    const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
 
-    char vals[((8 * sizeof(uint32_t)) + 9) / 10] = { 0 };
+    char buf[64]; // enough for 64 binary digits
+    size_t start = sizeof(buf);
+    while (value) {
+        buf[--start]  = digits[value % base];
+        value        /= base;
+    }
+    size_t len = sizeof(buf) - start;
 
-    int i = 0;
+    // The precision is the minimum number of digits, so a value of 0 with a precision of 0 prints no digits
+    size_t min_digits = spec.precision < 0 ? 1 : (size_t)spec.precision;
+    long zeros        = min_digits > len ? (long)(min_digits - len) : 0;
 
-    while (adj || !i) {
-        vals[i++]  = hex_indices[adj % 10];
-        adj       /= 10;
+    // For octal, '#' means that the first digit must be a zero
+    if (spec.alt && base == 8 && !zeros) {
+        zeros = 1;
     }
 
-    while (i) {
-        out_char(out, vals[--i]);
+    // The '0' flag is ignored if there is a precision
+    if (spec.precision >= 0) {
+        spec.zero = false;
     }
+
+    out_field(out, &spec, prefix, zeros, buf + start, len);
 }
 
-void fprintf_long(printf_out_t *out, int64_t num, uint16_t min_digits) {
-    uint64_t adj = 0;
-
-    char vals[((8 * sizeof(int64_t)) + 9) / 10] = { 0 };
-
-    if (num < 0) {
-        adj = -num;
-        out_char(out, '-');
-    } else {
-        adj = num;
+// Reads a decimal number, advancing *format past it
+static int parse_number(const char **format) {
+    int num = 0;
+    while (**format >= '0' && **format <= '9') {
+        num = (num * 10) + (**format - '0');
+        (*format)++;
     }
-
-    int i = 0;
-
-    while (adj || !i) {
-        vals[i++]  = hex_indices[adj % 10];
-        adj       /= 10;
-    }
-
-    if (min_digits > i) {
-        while (min_digits > i) {
-            vals[i++] = '0';
-        }
-    }
-
-    while (i) {
-        out_char(out, vals[--i]);
-    }
+    return num;
 }
 
-void fprintf_ulong(printf_out_t *out, uint64_t num) {
-    uint64_t adj = num;
-
-    char vals[((8 * sizeof(uint64_t)) + 9) / 10] = { 0 };
-
-    int i = 0;
-
-    while (adj || !i) {
-        vals[i++]  = hex_indices[adj % 10];
-        adj       /= 10;
-    }
-
-    while (i) {
-        out_char(out, vals[--i]);
-    }
-}
-
-void fprintf_hex(printf_out_t *out, uint32_t hex, uint16_t pad_to) {
-    uint64_t adj = (uint64_t)hex;
-
-    out_str(out, "0x", 2);
-
-    bool started_printing = false;
-    for (int i = 0; i < 8; i++) {
-        if (pad_to && (8 - i) > pad_to && ((adj & 0xf0000000) == 0) && !started_printing) {
-            adj = (adj << 4);
-            continue;
-        }
-
-        started_printing = true;
-
-        out_char(out, hex_indices[(adj & 0xf0000000) >> 28]);
-
-        adj = ((adj & 0x0fffffff) << 4);
-    }
-}
-
-void fprintf_hex_long(printf_out_t *out, uint64_t hex, uint16_t pad_to) {
-    uint64_t adj = hex;
-
-    out_str(out, "0x", 2);
-
-    bool started_printing = false;
-    for (int i = 0; i < 16; i++) {
-        if (pad_to && (16 - i) > pad_to && ((adj & 0xf000000000000000) == 0) && !started_printing) {
-            adj = (adj << 4);
-            continue;
-        }
-
-        started_printing = true;
-
-        out_char(out, hex_indices[(adj & 0xf000000000000000) >> 60]);
-
-        adj = ((adj & 0x0fffffffffffffff) << 4);
-    }
-}
-
+// Supports the flags "-+ #0", a field width and precision (either may be '*'), the length modifiers hh, h, l, ll, j, z,
+// and t, and the conversions d, i, u, o, x, X, c, s, p, and %. As extensions, %b and %B print a uint64_t in binary (%B
+// adds "0b"). Floating-point conversions aren't supported.
 int format_core(printf_out_t *out, const char *format, va_list ap) {
-    for (int i = 0; format[i]; i++) {
-        if (format[i] == '%') {
-            i++;
+    while (*format) {
+        if (*format != '%') {
+            out_char(out, *format++);
+            continue;
+        }
 
-            switch (format[i]) {
-            case 'd': {
-                fprintf_int(out, va_arg(ap, int), 0);
-                break;
-            }
-            case 'i': {
-                fprintf_int(out, va_arg(ap, int), 0);
-                break;
-            }
-            case 'u': {
-                fprintf_uint(out, (uint32_t)va_arg(ap, uint32_t));
-                break;
-            }
-            case 'b': {
-                fprintf_binary(out, va_arg(ap, uint64_t));
-                break;
-            }
-            case 'B': {
-                out_str(out, "0b", 2);
-                fprintf_binary(out, va_arg(ap, uint64_t));
-                break;
-            }
-            case 'f': {
-                // fprintf_float(out, va_arg(ap, double), 6);
-                break;
-            }
-            case 'c': {
-                out_char(out, va_arg(ap, int));
-                break;
-            }
-            case 's': {
-                out_str(out, va_arg(ap, const char *), -1);
-                break;
-            }
-            case 'x': {
-                fprintf_hex(out, (uint32_t)va_arg(ap, uint32_t), 0);
-                break;
-            }
-            case 'p': {
-                fprintf_hex_long(out, (uint64_t)va_arg(ap, void *), 0);
-                break;
-            }
-            case 'l': {
-                i++;
-                switch (format[i]) {
-                case 'd':
-                    fprintf_long(out, va_arg(ap, int64_t), 0);
-                    break;
-                case 'u':
-                    fprintf_ulong(out, va_arg(ap, uint64_t));
-                    break;
-                default:
-                    va_arg(ap, void *); // consume arg
-                    break;
-                }
-                break;
-            }
-            case '.':
-            case '0': {
-                uint16_t precision = 0;
-                // Precision specifier
-                i++;
-                while (format[i] >= '0' && format[i] <= '9') {
-                    precision = (precision * 10) + (format[i] - '0');
-                    i++;
-                }
+        const char *conversion_start = format++;
+        format_spec_t spec           = { .precision = -1 };
 
-                switch (format[i]) {
-                case 's':
-                    out_str(out, va_arg(ap, const char *), precision);
-                    break;
-                case 'd':
-                    fprintf_int(out, va_arg(ap, int), precision);
-                    break;
-                case 'f':
-                    // fprintf_float(out, va_arg(ap, double), (uint8_t)precision);
-                    break;
-                case 'x':
-                    fprintf_hex(out, (uint32_t)va_arg(ap, uint32_t), precision);
-                    break;
-                default:
-                    va_arg(ap, void *); // consume arg
-                    break;
-                }
+        // Flags
+        for (;; format++) {
+            if (*format == '-') {
+                spec.left = true;
+            } else if (*format == '+') {
+                spec.plus = true;
+            } else if (*format == ' ') {
+                spec.space = true;
+            } else if (*format == '#') {
+                spec.alt = true;
+            } else if (*format == '0') {
+                spec.zero = true;
+            } else {
                 break;
             }
-            default:
-                out_char(out, format[i]);
-                break;
+        }
+
+        // Field width
+        if (*format == '*') {
+            format++;
+            spec.width = va_arg(ap, int);
+            if (spec.width < 0) {
+                // A negative width is the '-' flag followed by a positive width
+                spec.left  = true;
+                spec.width = -spec.width;
             }
         } else {
-            out_char(out, format[i]);
+            spec.width = parse_number(&format);
         }
+
+        // Precision
+        if (*format == '.') {
+            format++;
+            if (*format == '*') {
+                format++;
+                spec.precision = va_arg(ap, int);
+                if (spec.precision < 0) spec.precision = -1; // as if there were none
+            } else {
+                spec.precision = parse_number(&format);
+            }
+        }
+
+        // Length modifier
+        bool wide  = false; // l, ll, j, z, and t are all 64-bit
+        int shorts = 0;     // 1 for h, 2 for hh
+        for (;; format++) {
+            if (*format == 'l' || *format == 'j' || *format == 'z' || *format == 't') {
+                wide = true;
+            } else if (*format == 'h') {
+                shorts++;
+            } else {
+                break;
+            }
+        }
+
+        switch (*format) {
+        case 'd':
+        case 'i': {
+            int64_t value = wide ? va_arg(ap, int64_t) : va_arg(ap, int);
+            if (shorts == 1) value = (short)value;
+            if (shorts >= 2) value = (signed char)value;
+
+            const char *sign   = value < 0 ? "-" : spec.plus ? "+" : spec.space ? " " : "";
+            uint64_t magnitude = value < 0 ? -(uint64_t)value : (uint64_t)value;
+            out_integer(out, spec, magnitude, 10, false, sign);
+            break;
+        }
+        case 'u':
+        case 'o':
+        case 'x':
+        case 'X': {
+            uint64_t value = wide ? va_arg(ap, uint64_t) : va_arg(ap, unsigned int);
+            if (shorts == 1) value = (unsigned short)value;
+            if (shorts >= 2) value = (unsigned char)value;
+
+            unsigned base      = *format == 'u' ? 10 : *format == 'o' ? 8 : 16;
+            const char *prefix = "";
+            if (spec.alt && base == 16 && value) {
+                prefix = *format == 'X' ? "0X" : "0x";
+            }
+            out_integer(out, spec, value, base, *format == 'X', prefix);
+            break;
+        }
+        case 'b':
+        case 'B': {
+            uint64_t value = va_arg(ap, uint64_t);
+            out_integer(out, spec, value, 2, false, *format == 'B' ? "0b" : "");
+            break;
+        }
+        case 'p': {
+            // Always show all 16 digits
+            spec.precision = 16;
+            out_integer(out, spec, (uint64_t)va_arg(ap, void *), 16, false, "0x");
+            break;
+        }
+        case 'c': {
+            char c    = (char)va_arg(ap, int);
+            spec.zero = false;
+            out_field(out, &spec, "", 0, &c, 1);
+            break;
+        }
+        case 's': {
+            const char *str = va_arg(ap, const char *);
+            // Don't use strlen(): with a precision, str needn't be terminated
+            size_t len = 0;
+            while ((spec.precision < 0 || len < (size_t)spec.precision) && str[len]) len++;
+
+            spec.zero = false;
+            out_field(out, &spec, "", 0, str, len);
+            break;
+        }
+        case '%':
+            out_char(out, '%');
+            break;
+        default:
+            // Unsupported or incomplete; print it as it was written
+            out_chars(out, conversion_start, (size_t)(format - conversion_start));
+            if (!*format) return 0;
+            out_char(out, *format);
+            break;
+        }
+
+        format++;
     }
 
     return 0;
 }
 
-// %d or %i for integers, %f for floating-point, %s for string, %c for char, %x for hex, %p for pointer, %ld for signed
-// long, %lu for unsigned long
+// See format_core() for the supported conversions
 int fprintf(FILE *stream, const char *format, ...) {
     va_list list;
     va_start(list, format);

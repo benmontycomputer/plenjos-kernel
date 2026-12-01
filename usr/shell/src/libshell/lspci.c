@@ -169,10 +169,10 @@ void pci_print_device_info(const char *name, pci_device_t *dev) {
     const char *subclass_pretty = get_subclass_pretty(dev);
 
     printf("%s:\n", name);
-    printf(" - Header Type: %.2x\n", dev->header_type);
-    printf(" - Bus %.2x, device %.2x, function %.2x\n", dev->bus, dev->device, dev->function);
-    printf(" - Vendor ID: %.4x (%s), Device ID: %.4x\n", dev->vendor_id, vendor_pretty, dev->device_id);
-    printf(" - Class %.2x (%s), Subclass %.2x (%s), ProgIF %.2x\n", dev->class_code, class_pretty, dev->subclass_code, subclass_pretty, dev->prog_if);
+    printf(" - Header Type: 0x%.2x\n", dev->header_type);
+    printf(" - Bus 0x%.2x, device 0x%.2x, function 0x%.2x\n", dev->bus, dev->device, dev->function);
+    printf(" - Vendor ID: 0x%.4x (%s), Device ID: 0x%.4x\n", dev->vendor_id, vendor_pretty, dev->device_id);
+    printf(" - Class 0x%.2x (%s), Subclass 0x%.2x (%s), ProgIF 0x%.2x\n", dev->class_code, class_pretty, dev->subclass_code, subclass_pretty, dev->prog_if);
 }
 
 int lspci_cmd(int argc, char argv[][CMD_BUFFER_MAX]) {
