@@ -93,6 +93,10 @@ struct filesystem_fat32 {
     uint32_t total_sectors;
     uint32_t total_clusters;
 
+    // One-sector cache of the FAT, protected by lock
+    uint8_t *fat_cache;        // One FAT sector in size
+    uint32_t fat_cache_sector; // The sector held in fat_cache, or 0 if none (sector 0 is never part of the FAT)
+
     uid_t mount_uid;
     gid_t mount_gid;
     mode_t mount_umask;

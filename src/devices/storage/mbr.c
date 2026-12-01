@@ -154,7 +154,8 @@ int mbr_mount(struct DRIVE *drive, int partition_no, uid_t uid, const char *path
     int res              = fscache_request_node_for_mounting(path, uid, &node);
     if (res) {
         // node will still be NULL; no releasing needed
-        kout(KERNEL_SEVERE_EXTERNAL_FAULT, "mbr_mount(): fscache_request_node_for_mounting() failed with res %d\n", res);
+        kout(KERNEL_SEVERE_EXTERNAL_FAULT, "mbr_mount(): fscache_request_node_for_mounting() failed with res %d\n",
+             res);
         return res;
     }
 
@@ -236,6 +237,7 @@ int mbr_mount(struct DRIVE *drive, int partition_no, uid_t uid, const char *path
             kout(KERNEL_WARN, "mbr_mount(): fat32: kmalloc_heap() failed (OOM?)\n");
             break;
         }
+        memset(fs, 0, sizeof(*fs));
         memcpy(&fs->boot_sector_raw, (struct fat_boot_sector *)buf, sizeof(struct fat_boot_sector));
         kout(KERNEL_INFO, "    FAT32 boot sector read successfully on partition %d\n", +1);
         res = fat32_setup(fs, part);
@@ -266,6 +268,7 @@ int mbr_mount(struct DRIVE *drive, int partition_no, uid_t uid, const char *path
         case FAT_TYPE_12: {
             kout(KERNEL_INFO, "    FAT12 filesystem detected on EFI System Partition %d\n", partition_no);
             struct filesystem_fat12 *fs = kmalloc_heap(sizeof(struct filesystem_fat12));
+            memset(fs, 0, sizeof(*fs));
             memcpy(&fs->boot_sector_raw, (struct fat_boot_sector *)buf, sizeof(struct fat_boot_sector));
             fs->read_status |= 0x01; // Mark boot sector as read
             fat12_setup(fs, drive, part->lba_act);
@@ -274,6 +277,7 @@ int mbr_mount(struct DRIVE *drive, int partition_no, uid_t uid, const char *path
         case FAT_TYPE_16: {
             kout(KERNEL_INFO, "    FAT16 filesystem detected on EFI System Partition %d\n", partition_no);
             struct filesystem_fat16 *fs = kmalloc_heap(sizeof(struct filesystem_fat16));
+            memset(fs, 0, sizeof(*fs));
             memcpy(&fs->boot_sector_raw, (struct fat_boot_sector *)buf, sizeof(struct fat_boot_sector));
             fs->read_status |= 0x01; // Mark boot sector as read
             fat16_setup(fs, drive, part->lba_act);
@@ -282,6 +286,7 @@ int mbr_mount(struct DRIVE *drive, int partition_no, uid_t uid, const char *path
         case FAT_TYPE_32: {
             kout(KERNEL_INFO, "    FAT32 filesystem detected on EFI System Partition %d\n", partition_no);
             struct filesystem_fat32 *fs = kmalloc_heap(sizeof(struct filesystem_fat32));
+            memset(fs, 0, sizeof(*fs));
             memcpy(&fs->boot_sector_raw, (struct fat_boot_sector *)buf, sizeof(struct fat_boot_sector));
             fs->read_status |= 0x01; // Mark boot sector as read
             if (fat32_setup(fs, part) == 0) {

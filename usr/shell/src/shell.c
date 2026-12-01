@@ -135,8 +135,6 @@ static bool process_cmd(const char *cmd) {
         }
         printf("[not implemented]\n");
         // syscall_print(toks[1]);
-    } else if (!strcmp(toks[0], "ls")) {
-        ls_cmd(toks_count, toks);
     } else if (!strcmp(toks[0], "mkdir")) {
         if (toks_count < 2) {
             printf("Usage: mkdir [directory]\n");

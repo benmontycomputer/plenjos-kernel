@@ -151,11 +151,19 @@ int fat32_setup(struct filesystem_fat32 *fs, partition_t *partition) {
 
     // Calculate factor between drive sector size and FAT sector size
     uint32_t fat_sector_size = fs->boot_sector.generic.bytes_per_sector;
-    if (fat_sector_size == 0 || fs->drive->logical_sector_size % fat_sector_size != 0) {
+    // The sector size must be a multiple of 4 so that FAT entries never cross sectors
+    if (fat_sector_size == 0 || fat_sector_size % 4 != 0 || fs->drive->logical_sector_size % fat_sector_size != 0) {
         printf("Error: unsupported FAT32 sector size %u\n", fat_sector_size);
         return -1;
     }
     fs->factor = fs->drive->logical_sector_size / fat_sector_size;
+
+    fs->fat_cache        = kmalloc_heap(fat_sector_size);
+    fs->fat_cache_sector = 0;
+    if (!fs->fat_cache) {
+        printf("Error: Could not allocate memory for FAT32 FAT cache\n");
+        return -1;
+    }
 
     printf("FAT32: Total clusters: %u\n", fs->total_clusters);
     printf("FAT32: Free clusters (from FSInfo): %u\n", fs->fsinfo.free_cluster_count);
@@ -174,6 +182,11 @@ static int fat32_drive_transfer(struct filesystem_fat32 *fs, uint32_t fat_lba, u
 
     if (is_write && !fs->drive->write_sectors) {
         return -EIO;
+    }
+
+    // Drop the cached FAT sector if we're about to overwrite it
+    if (is_write && fs->fat_cache_sector >= fat_lba && fs->fat_cache_sector - fat_lba < fat_sectors) {
+        fs->fat_cache_sector = 0;
     }
 
     uint32_t bytes_per_sector = fs->boot_sector.generic.bytes_per_sector;
@@ -238,15 +251,23 @@ static int fat32_drive_transfer(struct filesystem_fat32 *fs, uint32_t fat_lba, u
     return res < 0 ? (int)res : 0;
 }
 
-// Reads a cluster's worth of data into buffer
-static int fat32_read_entry(struct filesystem_fat32 *fs, uint32_t cluster, void *buffer) {
-    if (!fs || !buffer || cluster < 2 || cluster >= fs->total_clusters + 2) {
-        kout(KERNEL_WARN, "fat32_read_entry(): possible fs corruption: invalid args (%p %u %p)\n", fs, cluster, buffer);
+// Reads `count` clusters that are consecutive on disk, starting at `cluster`, into buffer
+static int fat32_read_clusters(struct filesystem_fat32 *fs, uint32_t cluster, uint32_t count, void *buffer) {
+    if (!fs || !buffer || count == 0 || cluster < 2 || cluster >= fs->total_clusters + 2
+        || count > fs->total_clusters + 2 - cluster) {
+        kout(KERNEL_WARN, "fat32_read_clusters(): possible fs corruption: invalid args (%p %u %u %p)\n", fs, cluster,
+             count, buffer);
         return -EIO; // EOC or invalid
     }
 
-    uint32_t sector = fs->cluster_heap_start_lba + (cluster - 2) * fs->boot_sector.generic.sectors_per_cluster;
-    return fat32_drive_transfer(fs, sector, fs->boot_sector.generic.sectors_per_cluster, buffer, false, false);
+    uint32_t sectors_per_cluster = fs->boot_sector.generic.sectors_per_cluster;
+    uint32_t sector              = fs->cluster_heap_start_lba + (cluster - 2) * sectors_per_cluster;
+    return fat32_drive_transfer(fs, sector, count * sectors_per_cluster, buffer, false, false);
+}
+
+// Reads a cluster's worth of data into buffer
+static int fat32_read_entry(struct filesystem_fat32 *fs, uint32_t cluster, void *buffer) {
+    return fat32_read_clusters(fs, cluster, 1, buffer);
 }
 
 // Writes a cluster's worth of data from buffer (DOES NOT FLUSH)
@@ -261,40 +282,28 @@ static int fat32_write_entry(struct filesystem_fat32 *fs, uint32_t cluster, cons
     return fat32_drive_transfer(fs, sector, fs->boot_sector.generic.sectors_per_cluster, (void *)buffer, true, false);
 }
 
+// Reads the FAT entry for `cluster`. fs->lock must be held, as it protects the FAT cache.
 static int fat32_next_cluster(struct filesystem_fat32 *fs, uint32_t cluster, uint32_t *next) {
     if (!fs || !next || cluster < 2) {
         kout(KERNEL_PANIC, "fat32_next_cluster(): invalid args (%p %u %p)\n", fs, cluster, next);
         return -EINVAL; // EOC or invalid
     }
 
-    uint32_t fat_offset = cluster * 4;
-
-    // Space for 2 sectors in case it crosses sector boundary (although idk if that's actually possible)
-    uint8_t *sector_buf = kmalloc_heap(fs->boot_sector.generic.bytes_per_sector * 2);
-    if (!sector_buf) {
-        printf("OOM Error in fat32_next_cluster\n");
-        return -ENOMEM;
-    }
+    uint32_t fat_offset       = cluster * 4;
     uint32_t fat_sector       = fs->fat_start_lba + (fat_offset / fs->boot_sector.generic.bytes_per_sector);
     uint32_t offset_in_sector = fat_offset % fs->boot_sector.generic.bytes_per_sector;
 
-    int res;
-    if (offset_in_sector <= fs->boot_sector.generic.bytes_per_sector - 4U) {
-        if ((res = fat32_drive_transfer(fs, fat_sector, 1, sector_buf, false, false)) < 0) {
-            kfree_heap(sector_buf);
+    if (fs->fat_cache_sector != fat_sector) {
+        fs->fat_cache_sector = 0; // A failed read may leave the buffer partly overwritten
+        int res              = fat32_drive_transfer(fs, fat_sector, 1, fs->fat_cache, false, false);
+        if (res < 0) {
             return res;
         }
-    } else {
-        // Read 2 sectors
-        if ((res = fat32_drive_transfer(fs, fat_sector, 2, sector_buf, false, false)) < 0) {
-            kfree_heap(sector_buf);
-            return res;
-        }
+        fs->fat_cache_sector = fat_sector;
     }
 
     uint32_t entry = 0;
-    memcpy(&entry, &sector_buf[offset_in_sector], sizeof(entry));
-    kfree_heap(sector_buf);
+    memcpy(&entry, &fs->fat_cache[offset_in_sector], sizeof(entry));
 
     // Mask to 28 bits as per FAT32 spec
     entry &= 0x0FFFFFFF;
@@ -320,6 +329,23 @@ int fat32_mount(struct filesystem_fat32 *fs, fscache_node_t *mount_node) {
      & (((uint32_t)dir_entry->first_cluster_high << 16) | ((uint32_t)dir_entry->first_cluster_low)))
 
 #define FAT32_END_OF_CHAIN 0x0FFFFFF8
+
+/**
+ * Counts how many clusters of a chain, starting at `cluster` and up to `max` of them, are consecutive on disk. *next is
+ * set to the cluster which follows them in the chain, or FAT32_END_OF_CHAIN if it can't be read or is invalid.
+ */
+static uint32_t fat32_contiguous_run(struct filesystem_fat32 *fs, uint32_t cluster, uint32_t max, uint32_t *next) {
+    uint32_t count = 0;
+
+    do {
+        if (fat32_next_cluster(fs, cluster + count, next) < 0 || *next < 2) {
+            *next = FAT32_END_OF_CHAIN;
+        }
+        count++;
+    } while (count < max && *next == cluster + count);
+
+    return count;
+}
 
 static uint32_t fat32_dir_start_cluster(vfs_fat32_cache_node_data_t *node_data) {
     if (node_data->dir_entry == &_fat32_placeholder_root) {
@@ -796,7 +822,25 @@ static ssize_t fat32_file_transfer_locked(vfs_handle_t *handle, void *buf, size_
         }
 
         size_t offset = handle_data->pos_in_cluster;
-        size_t chunk  = bytes_per_cluster - offset;
+
+        // Whole clusters that are consecutive on disk can be read straight into the caller's buffer with one transfer
+        if (!is_write && offset == 0 && len - done >= bytes_per_cluster) {
+            uint32_t next;
+            uint32_t count = fat32_contiguous_run(fs, cluster, (len - done) / bytes_per_cluster, &next);
+            if ((res = fat32_read_clusters(fs, cluster, count, ptr + done))) {
+                break;
+            }
+
+            size_t bytes  = (size_t)count * bytes_per_cluster;
+            done         += bytes;
+            cluster       = next;
+
+            handle_data->current_cluster  = cluster;
+            handle_data->seek_pos        += bytes;
+            continue;
+        }
+
+        size_t chunk = bytes_per_cluster - offset;
         if (chunk > len - done) chunk = len - done;
 
         // Only skip reading the cluster if this chunk is a write of a full cluster
