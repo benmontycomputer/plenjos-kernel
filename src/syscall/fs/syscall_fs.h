@@ -58,6 +58,9 @@ int syscall_routine_close(int fd, task_t *task);
 // These functions fill out_stat, which must be a user-space pointer to a struct stat
 int syscall_routine_fstatat(int dirfd, const char *restrict pathname, uint64_t out_stat_ptr, int flags, task_t *task, mm_t *mm);
 
+// mode is F_OK, or any combination of R_OK, W_OK, and X_OK
+int syscall_routine_faccessat(int dirfd, const char *restrict pathname, int mode, int flags, task_t *task);
+
 // TODO: implement
 void syscall_routine_poll(void);
 

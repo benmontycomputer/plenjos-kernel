@@ -17,6 +17,7 @@ int syscall_open(const char *path, syscall_open_flags_t flags, mode_t mode_if_cr
 ssize_t syscall_read(int fd, void *buf, size_t count);
 ssize_t syscall_write(int fd, const void *buf, size_t count);
 off_t syscall_lseek(int fd, off_t offset, int whence);
+int syscall_faccessat(int dirfd, const char *pathname, int mode, int flags);
 
 ssize_t syscall_getdents(int fd, struct plenjos_dirent *buf, size_t nbytes);
 

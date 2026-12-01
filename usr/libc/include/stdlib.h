@@ -45,7 +45,8 @@ void *aligned_alloc(size_t alignment, size_t size);
 void *calloc(size_t nmemb, size_t size);
 void free(void *ptr);
 void *malloc(size_t size);
-// Currently, realloc doesn't shrink the allocation or reduce memory usage if the new size is smaller than the current size
+// Currently, realloc doesn't shrink the allocation or reduce memory usage if the new size is smaller than the current
+// size
 void *realloc(void *ptr, size_t size);
 
 /* Communications with the environment */
@@ -57,12 +58,11 @@ _Noreturn void _Exit(int status);
 char *getenv(const char *name);
 _Noreturn void quick_exit(int status);
 int system(const char *string);
+int setenv(const char *name, const char *value, int overwrite);
 
 /* Searching and sorting utilities */
-void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
-               int (*compar)(const void *, const void *));
-void qsort(void *base, size_t nmemb, size_t size,
-           int (*compar)(const void *, const void *));
+void *bsearch(const void *key, const void *base, size_t nmemb, size_t size, int (*compar)(const void *, const void *));
+void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, const void *));
 
 /* Integer arithmetic functions */
 int abs(int j);
@@ -75,11 +75,11 @@ lldiv_t lldiv(long long int numer, long long int denom);
 
 /* Multibyte/wide character conversion functions */
 int mblen(const char *s, size_t n);
-int mbtowc(wchar_t * restrict pwc, const char * restrict s, size_t n);
+int mbtowc(wchar_t *restrict pwc, const char *restrict s, size_t n);
 int wctomb(char *s, wchar_t wc);
 
 /* Multibyte/wide string conversion functions */
-size_t mbstowcs(wchar_t * restrict pwcs, const char * restrict s, size_t n);
-size_t wcstombs(char * restrict s, const wchar_t * restrict pwcs, size_t n);
+size_t mbstowcs(wchar_t *restrict pwcs, const char *restrict s, size_t n);
+size_t wcstombs(char *restrict s, const wchar_t *restrict pwcs, size_t n);
 
 #endif /* _STDLIB_H */

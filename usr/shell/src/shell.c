@@ -207,6 +207,8 @@ static bool process_cmd(const char *cmd) {
 void main(int argc, char **argv) {
     setcursor(true);
 
+    setenv("PATH", "/bin:/usr/bin", 1);
+
     printf("%s", SHELL_PROMPT);
 
     for (;;) {

@@ -1,4 +1,5 @@
 #include "../stdio/stdio_internal.h"
+#include "errno.h"
 #include "plenjos/dev/fb.h"
 #include "stdio.h"
 #include "stdlib.h"
@@ -78,16 +79,64 @@ _Noreturn void exit(int status) {
 }
 
 char *getenv(const char *name) {
-    size_t n = strlen(name);
-    if (!environ || n == 0 || strchr(name, '=')) {
+    if (!name || !*name || strchr(name, '=')) {
         return NULL;
     }
 
-    for (char **e = environ; *e; e++) {
+    size_t n = strlen(name);
+    for (char **e = environ; e && *e; e++) {
         if (strncmp(*e, name, n) == 0 && (*e)[n] == '=') {
             return *e + n + 1;
         }
     }
 
     return NULL;
+}
+
+// Initial environ is on the stack, so this holds the one we last alloc'd for realloc()
+static char **allocated_environ;
+int setenv(const char *name, const char *value, int overwrite) {
+    if (!name || !*name || strchr(name, '=')) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    size_t n   = strlen(name);
+    size_t len = n + strlen(value) + 2;
+    char *new  = malloc(len);
+    if (!new) {
+        errno = ENOMEM;
+        return -1;
+    }
+    snprintf(new, len, "%s=%s", name, value);
+
+    char **e = environ;
+    for (; e && *e; e++) {
+        if (strncmp(*e, name, n) == 0 && (*e)[n] == '=') {
+            if (overwrite) {
+                *e = new;
+            } else {
+                free(new);
+            }
+            return 0;
+        }
+    }
+
+    size_t count = e ? (size_t)(e - environ) : 0;
+    char **res;
+    if (environ && environ == allocated_environ) {
+        res = realloc(environ, sizeof(char *) * (count + 2));
+    } else {
+        res = malloc(sizeof(char *) * (count + 2));
+        if (res && count) memcpy(res, environ, sizeof(char *) * count);
+    }
+    if (!res) {
+        free(new);
+        errno = ENOMEM;
+        return -1;
+    }
+    res[count]     = new;
+    res[count + 1] = NULL;
+    environ = allocated_environ = res;
+    return 0;
 }

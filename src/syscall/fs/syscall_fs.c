@@ -70,6 +70,20 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
         }
         break;
     }
+    case SYSCALL_FACCESSAT: {
+        // int dirfd, const char *pathname, int mode, int flags
+        if (ARG4(regs) & AT_USE_DIRFD_NO_PATH) {
+            regs->rax = (uint64_t)syscall_routine_faccessat(ARG1(regs), NULL, ARG3(regs), ARG4(regs), task);
+            break;
+        }
+        const char *path = NULL;
+        regs->rax        = handle_string_arg(ARG2(regs), &path, mm);
+        if (path) {
+            regs->rax = (uint64_t)syscall_routine_faccessat(ARG1(regs), path, ARG3(regs), ARG4(regs), task);
+            kfree_heap(path);
+        }
+        break;
+    }
     // case SYSCALL_POLL:
     case SYSCALL_LSEEK: {
         regs->rax = (uint64_t)syscall_routine_lseek(ARG1(regs), (ssize_t)ARG2(regs), (int)ARG3(regs), task);

@@ -44,6 +44,10 @@ off_t syscall_lseek(int fd, off_t offset, int whence) {
     return (off_t)syscall(SYSCALL_LSEEK, (uint64_t)fd, (uint64_t)offset, (uint64_t)whence, 0, 0, 0);
 }
 
+int syscall_faccessat(int dirfd, const char *pathname, int mode, int flags) {
+    return (int)syscall(SYSCALL_FACCESSAT, (uint64_t)dirfd, (uint64_t)pathname, (uint64_t)mode, (uint64_t)flags, 0, 0);
+}
+
 int syscall_close(int fd) {
     return (int)syscall(SYSCALL_CLOSE, (uint64_t)fd, 0, 0, 0, 0, 0);
 }

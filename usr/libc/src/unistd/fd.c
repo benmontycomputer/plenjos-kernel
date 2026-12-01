@@ -45,3 +45,18 @@ off_t lseek(int fd, off_t offset, int whence) {
 
     return res;
 }
+
+int faccessat(int dirfd, const char *pathname, int mode, int flags) {
+    int res = syscall_faccessat(dirfd, pathname, mode, flags);
+
+    if (res < 0) {
+        errno = -res;
+        return -1;
+    }
+
+    return 0;
+}
+
+int access(const char *pathname, int mode) {
+    return faccessat(AT_FDCWD, pathname, mode, 0);
+}

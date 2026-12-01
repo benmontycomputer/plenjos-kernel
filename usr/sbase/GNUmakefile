@@ -5,7 +5,7 @@
 
 # ====== What to build ======
 # Add tools here as your libc becomes able to build them.
-TOOLS := true false echo cat ls
+TOOLS := true false echo cat ls which
 
 # Files from libutil/ and libutf/ that those tools need, without ".c". They go into a static library, so a tool only
 # links the members it uses. For example, echo needs: libutil/eprintf libutil/fshut libutil/putword

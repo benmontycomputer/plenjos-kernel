@@ -12,7 +12,7 @@
  *   AT_SYMLINK_NOFOLLOW: fstatat(), fchmodat(), fchownat(), and utimensat()
  *   AT_SYMLINK_FOLLOW: linkat()
  *   AT_REMOVEDIR: unlinkat()
- *   AT_USE_DIRFD_NO_PATH: fstatat()
+ *   AT_USE_DIRFD_NO_PATH: all at() syscalls w/o a matching non-at partner (for now: faccessat, fstatat)
  */
 #define AT_EACCESS           0x1  // Check access using effective user and group ID
 #define AT_SYMLINK_NOFOLLOW  0x2  // Do not follow symbolic links
