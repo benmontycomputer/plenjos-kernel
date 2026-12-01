@@ -30,6 +30,9 @@ LD := $(TOOLCHAIN_PREFIX)ld
 # User controllable objcopy command.
 OBJCOPY := $(TOOLCHAIN_PREFIX)objcopy
 
+# User controllable strip command.
+STRIP := $(TOOLCHAIN_PREFIX)strip
+
 # Defaults overrides for variables if using "llvm" as toolchain.
 ifeq ($(TOOLCHAIN),llvm)
     CC := clang
@@ -131,26 +134,32 @@ override ROOT_BOOT_DIR := root/boot
 
 all: $(ROOT_BIN_DIR) $(ROOT_BOOT_DIR) $(ROOT_LIB_DIR) bin/$(OUTPUT) $(SUBDIRS)
 
+# Copies programs or libraries ($1) into a directory under root/ ($2), without the symbols and debug info that would
+# only slow down loading them. The originals keep these for debugging.
+define install_stripped
+for f in $(1); do $(STRIP) -o $(2)/$$(basename $$f) $$f || exit 1; done
+endef
+
 # Subdir dependencies
 usr/shell: usr/libc usr/libplenja
 	$(MAKE) -C $@
-	cp usr/shell/bin/* root/bin/
+	$(call install_stripped,usr/shell/bin/*,root/bin)
 
 usr/sbase: usr/libc
 	$(MAKE) -C $@
-	cp usr/sbase/bin/* root/bin/
+	$(call install_stripped,usr/sbase/bin/*,root/bin)
 
 usr/libplenja: usr/libc
 	$(MAKE) -C $@
-	cp usr/libplenja/lib/* root/lib/
+	$(call install_stripped,usr/libplenja/lib/*,root/lib)
 
 usr/libc: usr/ldso
 	$(MAKE) -C $@
-	cp usr/libc/lib/* root/lib/
+	$(call install_stripped,usr/libc/lib/*,root/lib)
 
 usr/ldso:
 	$(MAKE) -C $@
-	cp usr/ldso/lib/* root/lib/
+	$(call install_stripped,usr/ldso/lib/*,root/lib)
 
 # Include header dependencies.
 -include $(HEADER_DEPS)
