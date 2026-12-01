@@ -23,7 +23,7 @@ int syscall_routine_open(const char *restrict path, syscall_open_flags_t flags, 
 
     vfs_handle_t *handle = NULL;
 
-    res = vfs_open(path_abs, flags, mode, task->uid, &handle);
+    res = vfs_openat(NULL, path_abs, flags, mode, task->uid, &handle);
     if (res < 0) {
         printf("syscall_routine_open: vfs_open failed for path %s for task %s (tid %p), errno %d\n", path_abs,
                task->name, task->tid, res);

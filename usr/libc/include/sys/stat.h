@@ -4,6 +4,7 @@
 #ifndef _SYS_STAT_H
 #define _SYS_STAT_H 1
 
+#include "plenjos/fcntl.h" /* AT_* */
 #include "plenjos/stat.h"
 #include "sys/types.h"
 #include "time.h"

@@ -4,6 +4,7 @@
 #include "devices/sysdrivers.h"
 #include "lib/string.h"
 #include "plenjos/errno.h"
+#include "plenjos/fcntl.h"
 #include "plenjos/types.h"
 #include "stdint.h"
 
@@ -45,7 +46,8 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
         const char *path = NULL;
         regs->rax        = handle_string_arg(ARG1(regs), &path, mm);
         if (path) {
-            regs->rax = (uint64_t)syscall_routine_open(path, (syscall_open_flags_t)ARG2(regs), (mode_t)ARG3(regs), task);
+            regs->rax
+                = (uint64_t)syscall_routine_open(path, (syscall_open_flags_t)ARG2(regs), (mode_t)ARG3(regs), task);
             kfree_heap(path);
         }
         break;
@@ -54,24 +56,16 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
         regs->rax = (uint64_t)syscall_routine_close(ARG1(regs), task);
         break;
     }
-    case SYSCALL_STAT: {
-        const char *path = NULL;
-        regs->rax        = handle_string_arg(ARG1(regs), &path, mm);
-        if (path) {
-            regs->rax = (uint64_t)syscall_routine_stat(path, ARG2(regs), task, mm);
-            kfree_heap(path);
+    case SYSCALL_FSTATAT: {
+        // int dirfd, const char *restrict pathname, struct stat *restrict buf, int flags
+        if (ARG4(regs) & AT_USE_DIRFD_NO_PATH) {
+            regs->rax = (uint64_t)syscall_routine_fstatat(ARG1(regs), NULL, ARG3(regs), ARG4(regs), task, mm);
+            break;
         }
-        break;
-    }
-    case SYSCALL_FSTAT: {
-        regs->rax = (uint64_t)syscall_routine_fstat((int)ARG1(regs), ARG2(regs), task, mm);
-        break;
-    }
-    case SYSCALL_LSTAT: {
         const char *path = NULL;
-        regs->rax        = handle_string_arg(ARG1(regs), &path, mm);
+        regs->rax        = handle_string_arg(ARG2(regs), &path, mm);
         if (path) {
-            regs->rax = (uint64_t)syscall_routine_lstat(path, ARG2(regs), task, mm);
+            regs->rax = (uint64_t)syscall_routine_fstatat(ARG1(regs), path, ARG3(regs), ARG4(regs), task, mm);
             kfree_heap(path);
         }
         break;
@@ -82,8 +76,7 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
         break;
     }
     case SYSCALL_GETDENTS: {
-        regs->rax
-            = (uint64_t)syscall_routine_getdents(ARG1(regs), (void *)ARG2(regs), (size_t)ARG3(regs), task, mm);
+        regs->rax = (uint64_t)syscall_routine_getdents(ARG1(regs), (void *)ARG2(regs), (size_t)ARG3(regs), task, mm);
         break;
     }
     case SYSCALL_MKDIR: {
@@ -129,8 +122,8 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
             regs->rax = handle_string_arg(ARG2(regs), &target, mm);
             if (target) {
                 vfs_handle_t *dev_handle = NULL;
-                char *dev_path     = kmalloc_heap(PATH_MAX);
-                char *target_path  = kmalloc_heap(PATH_MAX);
+                char *dev_path           = kmalloc_heap(PATH_MAX);
+                char *target_path        = kmalloc_heap(PATH_MAX);
 
                 if (dev_path && target_path) {
                     regs->rax = (uint64_t)handle_relative_path(dev, task, dev_path);
@@ -138,7 +131,7 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
                         regs->rax = (uint64_t)handle_relative_path(target, task, target_path);
                     }
                     if (!regs->rax) {
-                        regs->rax = vfs_open(dev_path, SYSCALL_OPEN_FLAG_READ, 0, task->uid, &dev_handle);
+                        regs->rax = vfs_openat(NULL, dev_path, SYSCALL_OPEN_FLAG_READ, 0, task->uid, &dev_handle);
 
                         if (!regs->rax) {
                             regs->rax = drive_mount_from_handle(dev_handle, target_path);

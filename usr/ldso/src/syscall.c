@@ -21,9 +21,9 @@ void *syscall_memmap(void *hint, size_t length, syscall_memmap_flags_t flags) {
 }
 
 void *syscall_memmap_from_buffer(void *hint, size_t length, syscall_memmap_flags_t flags, void *buffer,
-                               size_t buffer_length) {
-    return (void *)syscall(SYSCALL_MEMMAP_FROM_BUFFER, (uint64_t)hint, (uint64_t)length, (uint64_t)flags, (uint64_t)buffer,
-                        (uint64_t)buffer_length, 0);
+                                 size_t buffer_length) {
+    return (void *)syscall(SYSCALL_MEMMAP_FROM_BUFFER, (uint64_t)hint, (uint64_t)length, (uint64_t)flags,
+                           (uint64_t)buffer, (uint64_t)buffer_length, 0);
 }
 
 int syscall_memprotect(void *addr, size_t length, syscall_memmap_flags_t flags) {
@@ -38,8 +38,8 @@ ssize_t syscall_read(int fd, void *buf, size_t count) {
     return (ssize_t)syscall(SYSCALL_READ, (uint64_t)fd, (uint64_t)buf, (uint64_t)count, 0, 0, 0);
 }
 
-int syscall_fstat(int fd, struct kstat *out_stat_ptr) {
-    return (int)syscall(SYSCALL_FSTAT, (uint64_t)fd, (uint64_t)out_stat_ptr, 0, 0, 0, 0);
+int syscall_fstatat(int dirfd, const char *restrict pathname, struct stat *restrict buf, int flags) {
+    return (int)syscall(SYSCALL_FSTATAT, (uint64_t)dirfd, (uint64_t)pathname, (uint64_t)buf, (uint64_t)flags, 0, 0);
 }
 
 int syscall_print(const char *str) {

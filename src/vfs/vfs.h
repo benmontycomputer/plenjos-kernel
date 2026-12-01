@@ -117,17 +117,7 @@ off_t vfs_seek(vfs_handle_t *f, off_t offset, vfs_seek_whence_t whence);
  * Permissions are ONLY checked upon file opening; the handle's permissions don't change throughout its lifetime.
  * If this function creates a file, the resulting handle has whatever permissions are requested in flags (READ, WRITE,
  * EX), NOT LIMITED BY mode_if_create. mode_if_create is also masked by the process's umask before being applied.
- *
- * This function only works with absolute paths.
  */
 // TODO: check process's umask instead of just assuming 022
-int vfs_open(const char *path, syscall_open_flags_t flags, mode_t mode_if_create, uid_t uid, vfs_handle_t **out);
-
-// Creates a regular file. Only the lower 12 bits of mode are honored (the rwxrwxrwx and special bits).
-// Unlike other functions, this actually handles allocation of the fscache_node_t.
-// If out isn't passed as NULL and the function succeeds, the resulting node is read-locked.
-int vfs_creatat(fscache_node_t *parent, const char *name, struct kstat stat, fscache_node_t **out);
-
-// Absolute path only
-int vfs_mkdir(const char *path, struct kstat stat);
-int vfs_mkdirat(vfs_handle_t *parent_handle, const char *name, struct kstat stat);
+int vfs_openat(vfs_handle_t *at, const char *path, syscall_open_flags_t flags, mode_t mode_if_create, uid_t uid, vfs_handle_t **out);
+int vfs_mkdirat(vfs_handle_t *at, const char *path, struct kstat stat);

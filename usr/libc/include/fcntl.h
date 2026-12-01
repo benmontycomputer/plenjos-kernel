@@ -4,6 +4,7 @@
 #ifndef _FCNTL_H
 #define _FCNTL_H 1
 
+#include "plenjos/fcntl.h" /* AT_* */
 #include "plenjos/syscall.h"
 #include "sys/types.h" /* off_t, pid_t, mode_t */
 #include "unistd.h"
@@ -79,23 +80,6 @@
  */
 #define F_OWNER_PID  1 // Process ID
 #define F_OWNER_PGRP 2 // Process group ID
-
-/**
- * Symbolic constants used in place of file descriptors for the *at() functions
- */
-#define AT_FDCWD -100 // Use the current working directory to determine the target of relative paths
-
-/**
- * The following 4 flags, while they share a prefix, each apply to a distinct set of functions:
- *   AT_EACCES: faccesat()
- *   AT_SYMLINK_NOFOLLOW: fstatat(), fchmodat(), fchownat(), and utimensat()
- *   AT_SYMLINK_FOLLOW: linkat()
- *   AT_REMOVEDIR: unlinkat()
- */
-#define AT_EACCESS          0x1 // Check access using effective user and group ID
-#define AT_SYMLINK_NOFOLLOW 0x1 // Do not follow symbolic links
-#define AT_SYMLINK_FOLLOW   0x1 // Follow symbolic links
-#define AT_REMOVEDIR        0x1 // Remove directory instead of file
 
 /**
  * Values for the advice parameter of posix_fadvise()

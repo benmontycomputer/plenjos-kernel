@@ -1,6 +1,7 @@
 #include "elf.h"
 
 #include "plenjos/errno.h"
+#include "plenjos/fcntl.h"
 #include "plenjos/stat.h"
 #include "syscall.h"
 
@@ -43,17 +44,23 @@ int load_library_from_disk(const char *path, uint64_t *out_index) {
     // First, load the ELF file from the given path.
     int fd = syscall_open(path, SYSCALL_OPEN_FLAG_READ, 0);
 
-    struct kstat stat;
-    syscall_fstat(fd, &stat);
+    struct stat stat;
+    int res = syscall_fstatat(fd, NULL, &stat, AT_USE_DIRFD_NO_PATH);
+    if (res) {
+        syscall_print("load_library_from_disk: fstatat returned res \n");
+        syscall_print_ptr(res);
+        syscall_print("\n");
+        return res;
+    }
 
-    if (stat.size <= 0) {
+    if (stat.st_size <= 0) {
         // Handle error: file size is invalid
         // For simplicity, we return an empty elf_object here.
         syscall_print("load_library_from_disk: invalid file size\n");
         return -EIO;
     }
 
-    size_t file_size = (size_t)stat.size;
+    size_t file_size = (size_t)stat.st_size;
 
     // TODO: use ulimit to determine this
     // TODO: use mmap or something when this is to large for the stack
@@ -141,7 +148,7 @@ int load_library_from_disk(const char *path, uint64_t *out_index) {
     obj->base = base;
 
     // Locate dynamic section
-    int res = parse_dynamic_section(obj);
+    res = parse_dynamic_section(obj);
     if (res < 0) {
         syscall_print("load_library_from_disk: failed to parse dynamic section\n");
         return res;
@@ -312,9 +319,9 @@ int parse_dynamic_section(struct elf_object *obj) {
         }
         case DT_HASH: {
             // TODO: DT_GNU_HASH? Also, actually handle the hash table.
-            uint32_t *hash   = (uint32_t *)(obj->base + d->d_un.d_ptr);
+            uint32_t *hash  = (uint32_t *)(obj->base + d->d_un.d_ptr);
             // uint32_t nbucket = hash[0];
-            uint32_t nchain  = hash[1]; // Equal to number of syms
+            uint32_t nchain = hash[1]; // Equal to number of syms
 
             obj->nsyms = nchain;
             break;

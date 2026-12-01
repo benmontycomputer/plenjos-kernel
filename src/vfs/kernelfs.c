@@ -285,7 +285,7 @@ int kernelfs_helper_mkdir(const char *path, struct kstat stat) {
     vfs_handle_t *open_handle = NULL;
     // uid, etc. here simply specifies the user trying to find the parent directory; this function assumes full
     // privileges
-    res = (int)vfs_open(path_copy, SYSCALL_OPEN_FLAG_DIRECTORY | SYSCALL_OPEN_FLAG_WRITE, 0, 0, &open_handle);
+    res = (int)vfs_openat(NULL, path_copy, SYSCALL_OPEN_FLAG_DIRECTORY | SYSCALL_OPEN_FLAG_WRITE, 0, 0, &open_handle);
     if (res < 0) {
         printf("kernelfs_helper_mkdir: failed to open parent directory %s (trying to create %s), errno %d\n", path_copy,
                path, res);
@@ -320,7 +320,7 @@ cleanup:
 int kernelfs_helper_create_file(const char *parent, const char *name, struct kstat stat, vfs_read_func_t read,
                                 vfs_write_func_t write, vfs_seek_func_t seek, void *func_args) {
     vfs_handle_t *parent_handle = NULL;
-    ssize_t res = vfs_open(parent, SYSCALL_OPEN_FLAG_DIRECTORY | SYSCALL_OPEN_FLAG_WRITE, 0, 0, &parent_handle);
+    ssize_t res = vfs_openat(NULL, parent, SYSCALL_OPEN_FLAG_DIRECTORY | SYSCALL_OPEN_FLAG_WRITE, 0, 0, &parent_handle);
     if (res < 0) {
         printf("kernelfs_helper_create_file: failed to open parent directory %s, errno %d\n", parent, res);
         return res;

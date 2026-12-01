@@ -55,10 +55,8 @@ ssize_t syscall_routine_write(int fd, const void *buf, size_t count, task_t *tas
 int syscall_routine_open(const char *restrict path, syscall_open_flags_t flags, mode_t mode, task_t *task);
 int syscall_routine_close(int fd, task_t *task);
 
-// These functions fill out_stat, which must be a user-space pointer to a struct kstat
-int syscall_routine_stat(const char *restrict path, uint64_t out_stat_ptr, task_t *task, mm_t *mm);
-int syscall_routine_fstat(int fd, uint64_t out_stat_ptr, task_t *task, mm_t *mm);
-int syscall_routine_lstat(const char *restrict path, uint64_t out_stat_ptr, task_t *task, mm_t *mm);
+// These functions fill out_stat, which must be a user-space pointer to a struct stat
+int syscall_routine_fstatat(int dirfd, const char *restrict pathname, uint64_t out_stat_ptr, int flags, task_t *task, mm_t *mm);
 
 // TODO: implement
 void syscall_routine_poll(void);

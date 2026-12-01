@@ -4,7 +4,11 @@
 #include "errno.h"
 
 int fstat(int fd, struct stat *buf) {
-    int res = syscall_fstat(fd, buf);
+    return fstatat(fd, NULL, buf, AT_USE_DIRFD_NO_PATH);
+}
+
+int fstatat(int dirfd, const char *restrict pathname, struct stat *restrict buf, int flags) {
+    int res = syscall_fstatat(dirfd, pathname, buf, flags);
     if (res < 0) {
         errno = -res;
         return -1;
@@ -12,22 +16,10 @@ int fstat(int fd, struct stat *buf) {
     return 0;
 }
 
-int fstatat(int dirfd, const char *restrict pathname, struct stat *restrict buf, int flags);
-
 int lstat(const char *restrict path, struct stat *restrict buf) {
-    int res = syscall_lstat(path, buf);
-    if (res < 0) {
-        errno = -res;
-        return -1;
-    }
-    return 0;
+    return fstatat(AT_FDCWD, path, buf, AT_SYMLINK_NOFOLLOW);
 }
 
 int stat(const char *restrict path, struct stat *restrict buf) {
-    int res = syscall_stat(path, buf);
-    if (res < 0) {
-        errno = -res;
-        return -1;
-    }
-    return 0;
+    return fstatat(AT_FDCWD, path, buf, 0);
 }

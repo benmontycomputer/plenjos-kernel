@@ -22,9 +22,7 @@ ssize_t syscall_getdents(int fd, struct plenjos_dirent *buf, size_t nbytes);
 
 int syscall_close(int fd);
 
-int syscall_stat(const char *restrict path, struct stat *restrict buf);
-int syscall_lstat(const char *restrict path, struct stat *restrict buf);
-int syscall_fstat(int fd, struct stat *buf);
+int syscall_fstatat(int dirfd, const char *restrict pathname, struct stat *restrict buf, int flags);
 
 uint64_t syscall_get_fb(fb_info_t *out_fb_info);
 

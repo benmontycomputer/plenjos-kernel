@@ -51,7 +51,7 @@ struct fscache_node {
     uint64_t internal_data[4];
 };
 
-int fscache_request_node(const char *path, uid_t uid, fscache_node_t **out);
+int fscache_request_node(fscache_node_t *start_node, const char *path, uid_t uid, fscache_node_t **out);
 
 // Outputs a write-locked node that is a valid mount point
 int fscache_request_node_for_mounting(const char *path, uid_t uid, fscache_node_t **out);

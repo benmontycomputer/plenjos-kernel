@@ -140,13 +140,13 @@ static void _fscache_link_node(fscache_node_t *parent, fscache_node_t *child) {
 // This prevents external eviction while traversing.
 // IMPORTANT: out is updated to be the last successfully found node (read-locked). The read-lock is released
 // automatically if NULL is passed.
-int fscache_request_node(const char *path, uid_t uid, fscache_node_t **out) {
+int fscache_request_node(fscache_node_t *start_node, const char *path, uid_t uid, fscache_node_t **out) {
     if (!path) {
         return -EINVAL;
     }
 
-    if (path[0] != '/') {
-        kout(KERNEL_PANIC, "fscache_request_node(): path[0] must be '/'!\n");
+    if (path[0] != '/' && !start_node) {
+        kout(KERNEL_PANIC, "fscache_request_node(): relative path without a start node!\n");
     }
 
     size_t path_len = strlen(path);
@@ -156,7 +156,7 @@ int fscache_request_node(const char *path, uid_t uid, fscache_node_t **out) {
 
     int res = 0;
 
-    fscache_node_t *cur = fscache_root_node;
+    fscache_node_t *cur = start_node ? start_node : fscache_root_node;
     if (!cur) {
         printf("fscache_request_node: fscache root node is NULL!\n");
         return -EIO;
@@ -222,10 +222,10 @@ int fscache_request_node(const char *path, uid_t uid, fscache_node_t **out) {
                     // Parent directory
                     fscache_node_t *parent = atomic_load_explicit(&cur->parent_node, memory_order_acquire);
                     if (!parent) {
-                        // No parent; we are at root
-                        _fscache_release_node_readable(cur);
-                        res = -ENOENT;
-                        goto res_set_and_return;
+                        // POSIX treats root's parent as root
+                        *next_slash = next_slash_char;
+                        token       = next_slash;
+                        continue;
                     }
 
                     // Acquire read lock on parent before releasing current node
@@ -340,7 +340,7 @@ int fscache_request_node_for_mounting(const char *path, uid_t uid, fscache_node_
     }
 
     fscache_node_t *out_tmp = NULL;
-    int res                 = fscache_request_node(path, uid, &out_tmp);
+    int res                 = fscache_request_node(NULL, path, uid, &out_tmp);
     if (res) {
         if (res == FSCACHE_REQUEST_NODE_ONE_LEVEL_AWAY) {
             res = -ENOENT;

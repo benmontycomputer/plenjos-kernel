@@ -233,7 +233,7 @@ size_t linker_elf_size = 0;
 
 static void load_linker() {
     vfs_handle_t *ld_handle = NULL;
-    int res                 = vfs_open("/lib/ld.so", SYSCALL_OPEN_FLAG_READ, 0, 0, &ld_handle);
+    int res                 = vfs_openat(NULL, "/lib/ld.so", SYSCALL_OPEN_FLAG_READ, 0, 0, &ld_handle);
     ssize_t linker_read_bytes;
     if (res == 0) {
         kout(KERNEL_INFO, "Loading ld.so...\n\n");
@@ -342,7 +342,7 @@ int execute(const char *path, task_t *task, int argc, char *const *argv, int env
 
     vfs_handle_t *ld_handle = NULL;
 
-    res = vfs_open(path_abs, SYSCALL_OPEN_FLAG_EX, 0, task->uid, &ld_handle);
+    res = vfs_openat(NULL, path_abs, SYSCALL_OPEN_FLAG_EX, 0, task->uid, &ld_handle);
     kfree_heap(path_abs);
     if (res != 0) {
         return res;

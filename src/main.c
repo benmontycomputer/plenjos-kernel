@@ -228,7 +228,7 @@ void kmain(void) {
     task_handles_t *init_handles = task_handles_new();
 
     vfs_handle_t *handle;
-    int res = vfs_open("/dev/tty0", SYSCALL_OPEN_FLAG_READ, 0, 0, &handle);
+    int res = vfs_openat(NULL, "/dev/tty0", SYSCALL_OPEN_FLAG_READ, 0, 0, &handle);
     if (res) {
         kout(KERNEL_PANIC, "Got res %d when opening /dev/tty0 for init's stdin\n", res);
     }
@@ -236,7 +236,7 @@ void kmain(void) {
         kout(KERNEL_PANIC, "Got res %d (should be 0) when allocating fd for init's stdin\n", res);
     }
 
-    res = vfs_open("/dev/tty0", SYSCALL_OPEN_FLAG_WRITE, 0, 0, &handle);
+    res = vfs_openat(NULL, "/dev/tty0", SYSCALL_OPEN_FLAG_WRITE, 0, 0, &handle);
     if (res) {
         kout(KERNEL_PANIC, "Got res %d when opening /dev/tty0 for init's stdout\n", res);
     }
@@ -244,7 +244,7 @@ void kmain(void) {
         kout(KERNEL_PANIC, "Got res %d (should be 1) when allocating fd for init's stdout\n", res);
     }
 
-    res = vfs_open("/dev/tty0", SYSCALL_OPEN_FLAG_WRITE, 0, 0, &handle);
+    res = vfs_openat(NULL, "/dev/tty0", SYSCALL_OPEN_FLAG_WRITE, 0, 0, &handle);
     if (res) {
         kout(KERNEL_PANIC, "Got res %d when opening /dev/tty0 for init's stderr\n", res);
     }

@@ -20,13 +20,10 @@ int syscall_routine_chdir(const char *restrict path, task_t *task) {
         return res;
     }
 
-    res = fscache_request_node(path_abs, task->uid, NULL);
+    res = vfs_openat(NULL, path_abs, SYSCALL_OPEN_FLAG_EX | SYSCALL_OPEN_FLAG_DIRECTORY, 0, task->uid, NULL);
     if (res < 0) {
         kfree_heap(path_abs);
         return res;
-    } else if (res == FSCACHE_REQUEST_NODE_ONE_LEVEL_AWAY) {
-        kfree_heap(path_abs);
-        return -ENOENT;
     }
 
     memset(task->cwd, 0, PATH_MAX);

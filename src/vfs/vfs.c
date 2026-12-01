@@ -10,6 +10,11 @@
 
 #include <stdint.h>
 
+// Creates a regular file. Only the lower 12 bits of mode are honored (the rwxrwxrwx and special bits).
+// Unlike other functions, this actually handles allocation of the fscache_node_t.
+// If out isn't passed as NULL and the function succeeds, the resulting node is read-locked.
+static int vfs_creatat(fscache_node_t *parent, const char *name, struct kstat stat, fscache_node_t **out);
+
 void vfs_init() {
     kernelfs_init();
     fscache_init();
@@ -135,7 +140,7 @@ static int vfs_helper_create_handle(fscache_node_t *node, access_t access, vfs_h
     handle->backing_node = node;
     fscache_node_ref(node);
 
-    handle->access = access;
+    handle->access  = access;
     handle->ref_cnt = 1;
 
     // TODO: implement this properly?
@@ -151,24 +156,35 @@ int vfs_handle_ref(vfs_handle_t *handle) {
     return atomic_fetch_add(&handle->ref_cnt, 1);
 }
 
+static inline fscache_node_t *vfs_at_get_node(vfs_handle_t *at, const char *path, const char *func) {
+    if (path[0] == '/') {
+        // Absolute path
+        return NULL;
+    }
+    fscache_node_t *res = at ? at->backing_node : NULL;
+    if (at && !res) {
+        panic("%s(): at is not NULL but its backing node is!\n", func);
+    }
+    return res;
+}
+
 // If out is NULL, we just check for existence and permissions
 // Permissions are ONLY checked upon file opening
 // TODO: implement groups
 // TODO: do we want SYSCALL_OPEN_FLAG_EX to actually be a valid flag?
 // TODO: check if the functions in request flags are defined under ops, not just whether permissions are correct
-int vfs_open(const char *path, syscall_open_flags_t flags, mode_t mode_if_create, uid_t uid, vfs_handle_t **out) {
+int vfs_openat(vfs_handle_t *at, const char *path, syscall_open_flags_t flags, mode_t mode_if_create, uid_t uid,
+               vfs_handle_t **out) {
     if (!path) {
         return -EINVAL;
     }
 
-    if (path[0] != '/') {
-        // Only absolute paths are supported; otherwise we'd need to pass another argument to this function which
-        // doesn't make much sense.
-        printf("ERROR: vfs_open: only absolute paths are supported (got %s). This indicates a severe bug or error in "
-               "the (kernel code) caller.\n",
-               path);
+    if (path[0] == '\0') return -ENOENT;
+    if (path[0] != '/' && !at) {
         return -EINVAL;
     }
+
+    fscache_node_t *at_node = vfs_at_get_node(at, path, "vfs_openat");
 
     int res = 0;
 
@@ -184,7 +200,7 @@ int vfs_open(const char *path, syscall_open_flags_t flags, mode_t mode_if_create
 
     // First, find the fscache node
     fscache_node_t *node = NULL;
-    res                  = fscache_request_node(path, uid, &node);
+    res                  = fscache_request_node(at_node, path, uid, &node);
 
     if (res == FSCACHE_REQUEST_NODE_ONE_LEVEL_AWAY) {
         // The node doesn't exist, but its parent does. If the CREATE flag is set, create it.
@@ -209,7 +225,7 @@ int vfs_open(const char *path, syscall_open_flags_t flags, mode_t mode_if_create
 
             fscache_node_t *new_node = NULL;
             /* TODO: use egid instead */
-            struct kstat stat        = { .uid = uid, .gid = 0, .mode = (mode_if_create & ~S_IFMT) & S_IFREG };
+            struct kstat stat        = { .uid = uid, .gid = 0, .mode = (mode_if_create & ~S_IFMT) | S_IFREG };
             // This function properly masks the mode; we don't have to do that here.
             res                      = vfs_creatat(node, last_slash, stat, &new_node);
 
@@ -296,9 +312,8 @@ cleanup_and_return:
     return res;
 }
 
-// Unlike other functions, this actually handles allocation of the fscache_node_t.
-// If out isn't passed as NULL and the function succeeds, the resulting node is read-locked.
-int vfs_creatat(fscache_node_t *parent, const char *name, struct kstat stat, fscache_node_t **out) {
+// Internal use only
+static int vfs_creatat(fscache_node_t *parent, const char *name, struct kstat stat, fscache_node_t **out) {
     if (!parent || !name) {
         return -EINVAL;
     }
@@ -333,22 +348,20 @@ int vfs_creatat(fscache_node_t *parent, const char *name, struct kstat stat, fsc
 // This honors the lower 10 (not 12) bits of mode (the rwxrwxrwx bits and the sticky bit).
 // Unlike vfs_creatat, this function does NOT honor the setuid and setgid bits, as they have no meaning on directories.
 // This ignores anything on stat other than mode and uid/gid
-int vfs_mkdir(const char *path, struct kstat stat) {
+int vfs_mkdirat(vfs_handle_t *at, const char *path, struct kstat stat) {
     if (!path) {
         return -EINVAL;
     }
 
-    if (path[0] != '/') {
-        // Only absolute paths are supported; otherwise we'd need to pass another argument to this function which
-        // doesn't make much sense.
-        printf("ERROR: vfs_mkdir: only absolute paths are supported (got %s). This indicates a severe bug or error in "
-               "the (kernel code) caller.\n",
-               path);
+    if (path[0] == '\0') return -ENOENT;
+    if (path[0] != '/' && !at) {
         return -EINVAL;
     }
 
+    fscache_node_t *at_node = vfs_at_get_node(at, path, "vfs_mkdirat");
+
     fscache_node_t *parent = NULL;
-    int res                = fscache_request_node(path, stat.uid, &parent);
+    int res                = fscache_request_node(at_node, path, stat.uid, &parent);
     if (res == FSCACHE_REQUEST_NODE_ONE_LEVEL_AWAY) {
         // We need w and x permissions on the parent
         access_t actual_access = access_check(parent->stat.mode, parent->stat.uid, parent->stat.gid, stat.uid);

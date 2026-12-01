@@ -2,6 +2,7 @@
 
 #include "lib/stdio.h"
 #include "plenjos/errno.h"
+#include "plenjos/fcntl.h"
 #include "plenjos/syscall.h"
 #include "syscall/fs/syscall_fs.h"
 #include "syscall/syscall_helpers.h"
@@ -33,7 +34,7 @@ static int syscall_routine_stat_from_handle(vfs_handle_t *handle, uint64_t out_s
     return res;
 }
 
-int syscall_routine_stat(const char *restrict path, uint64_t out_stat_ptr, task_t *task, mm_t *mm) {
+static int syscall_routine_stat(const char *restrict path, uint64_t out_stat_ptr, task_t *task, mm_t *mm) {
     int res = 0;
 
     char *path_abs = kmalloc_heap(PATH_MAX);
@@ -52,7 +53,7 @@ int syscall_routine_stat(const char *restrict path, uint64_t out_stat_ptr, task_
     }
 
     // No permissions needed on the file itself; we just need to be able to reach it.
-    res = vfs_open(path_abs, 0, 0, task->uid, &handle);
+    res = vfs_openat(NULL, path_abs, 0, 0, task->uid, &handle);
     if (res < 0) {
         printf("syscall_routine_stat: vfs_open failed for path %s for task %s (tid %p), errno %d\n", path_abs,
                task->name, task->tid, res);
@@ -74,7 +75,7 @@ cleanup:
     return res;
 }
 
-int syscall_routine_fstat(int fd, uint64_t out_stat_ptr, task_t *task, mm_t *mm) {
+static int syscall_routine_fstat(int fd, uint64_t out_stat_ptr, task_t *task, mm_t *mm) {
     vfs_handle_t *handle = NULL;
 
     int res = syscall_fs_helper_get_handle_and_check_backing_node(fd, task, &handle);
@@ -86,8 +87,37 @@ int syscall_routine_fstat(int fd, uint64_t out_stat_ptr, task_t *task, mm_t *mm)
     return syscall_routine_stat_from_handle(handle, out_stat_ptr, mm);
 }
 
-int syscall_routine_lstat(const char *restrict path, uint64_t out_stat_ptr, task_t *task, mm_t *mm) {
-    // Not implemented yet; for now, just call stat
-    // TODO: once links are implemented, change this to not follow links
-    return syscall_routine_stat(path, out_stat_ptr, task, mm);
+// int dirfd, const char *restrict pathname, struct stat *restrict buf, int flags
+int syscall_routine_fstatat(int dirfd, const char *restrict pathname, uint64_t out_stat_ptr, int flags, task_t *task,
+                            mm_t *mm) {
+    if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_USE_DIRFD_NO_PATH)) {
+        return -EINVAL;
+    }
+
+    if (flags & AT_USE_DIRFD_NO_PATH) {
+        return syscall_routine_fstat(dirfd, out_stat_ptr, task, mm);
+    }
+
+    // TODO: if flags & AT_SYMLINK_NOFOLLOW, don't follow last symbolic link
+    if (pathname[0] == '/' || dirfd == AT_FDCWD) {
+        return syscall_routine_stat(pathname, out_stat_ptr, task, mm);
+    }
+
+    if (pathname[0] == '\0') return -ENOENT;
+
+    vfs_handle_t *dir = NULL;
+    int res           = syscall_fs_helper_get_dir_handle(dirfd, task, &dir);
+    if (res < 0) {
+        return res;
+    }
+
+    vfs_handle_t *handle = NULL;
+    res                  = vfs_openat(dir, pathname, 0, 0, task->uid, &handle);
+    if (res < 0) {
+        return res;
+    }
+
+    res = syscall_routine_stat_from_handle(handle, out_stat_ptr, mm);
+    vfs_close(handle);
+    return res;
 }

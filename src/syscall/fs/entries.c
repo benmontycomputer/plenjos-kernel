@@ -55,7 +55,7 @@ int syscall_routine_mkdir(const char *restrict path, mode_t mode, task_t *task) 
         return res;
     }
 
-    res = vfs_mkdir(path_abs, (struct kstat) { .uid = task->uid, .gid = 0 /* TODO: use egid here */, .mode = mode });
+    res = vfs_mkdirat(NULL, path_abs, (struct kstat) { .uid = task->uid, .gid = 0 /* TODO: use egid here */, .mode = mode });
     kfree_heap(path_abs);
     return res;
 }

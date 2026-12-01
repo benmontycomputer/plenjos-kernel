@@ -5,7 +5,7 @@ int syscall_fs_helper_get_handle_and_check_backing_node(int fd, task_t *task, vf
 
     if (!handle) {
         printf("syscall_fs_helper_get_handle_and_check_backing_node: invalid fd %p for task %s (tid %p)\n", fd, task->name, task->tid);
-        return -EINVAL;
+        return -EBADF;
     }
 
     if (!handle->backing_node) {
