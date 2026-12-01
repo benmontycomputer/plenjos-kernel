@@ -9,6 +9,8 @@ int chdir(const char *restrict path) {
         errno = -res;
         return -1;
     }
+
+    return 0;
 }
 
 char *getcwd(char *buf, size_t size) {
