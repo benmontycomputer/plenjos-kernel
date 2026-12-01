@@ -13,4 +13,9 @@
 #define SIZE_MAX  UINT64_MAX
 #endif
 
+#define LONG_MAX SSIZE_MAX
+#define LLONG_MAX LONG_MAX
+#define LONG_MIN SSIZE_MIN
+#define LLONG_MIN LONG_MIN
+
 #endif /* _PLENJOS_LIMITS_H */

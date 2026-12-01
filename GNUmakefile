@@ -204,7 +204,17 @@ clean:
 #		-drive file=../image.iso,if=ide,media=cdrom
 #-drive file=../image.iso,if=none,media=cdrom,id=disk1 \
 		-device ide-cd,drive=disk1,bus=ide.1,unit=0
+
+# Resizes the QEMU window so the 1280x800 guest is shown at exactly 2x. This needs zoom-to-fit=on, no full screen, and
+# Accessibility permission for your terminal. It retries for ~10s, as a guest video mode change can undo the resize.
+QEMU_TITLEBAR_HEIGHT := 32
+QEMU_ZOOM_2X = (ok=; for i in $$(seq 20); do sleep 0.5; \
+	osascript -e 'tell application "System Events" to tell (first process whose name starts with "qemu-system") to set size of window 1 to {1280, 800 + $(QEMU_TITLEBAR_HEIGHT)}' \
+	</dev/null >/dev/null 2>&1 && ok=1; done; \
+	[ -n "$$ok" ] || echo "Couldn't resize the QEMU window (does your terminal have Accessibility permission?)" >&2) &
+
 uefi_run:
+	@$(QEMU_ZOOM_2X)
 	qemu-system-x86_64 \
 		-m 4096 \
 		-cpu qemu64,+rdtscp \
@@ -220,10 +230,10 @@ uefi_run:
 		-device usb-kbd \
 		-device usb-mouse \
 		-display cocoa,zoom-to-fit=on \
-		-full-screen \
         -no-reboot
 
 uefi_run_gdb:
+	@$(QEMU_ZOOM_2X)
 	qemu-system-x86_64 \
 		-m 4096 \
 		-cpu qemu64,+rdtscp \
@@ -239,7 +249,6 @@ uefi_run_gdb:
 		-device usb-kbd \
 		-device usb-mouse \
 		-display cocoa,zoom-to-fit=on \
-		-full-screen \
 		-no-reboot \
 		-no-shutdown \
 		-s -S
