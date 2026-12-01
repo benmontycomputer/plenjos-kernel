@@ -37,19 +37,12 @@ void release_console() {
     irq_restore(console_access_irq);
 }
 
-static void scroll_console() {
-    // Scroll
+static void scroll_console(int lines) {
+    size_t row   = (size_t)fb_scanline * FONT_H;
+    size_t total = (size_t)fb_scanline * (size_t)fb_height;
 
-    uint64_t offset = fb_scanline * FONT_H;
-    uint64_t i;
-
-    for (i = 0; i < ((uint64_t)fb_scanline * (uint64_t)fb_height) - offset; i++) {
-        fb[i] = fb[i + offset];
-    }
-
-    for (; i < (uint64_t)fb_scanline * (uint64_t)fb_height; i++) {
-        fb[i] = 0;
-    }
+    memmove(fb, fb + row, total - row);
+    memset(fb + total - row, 0, row);
 
     console_pos -= CONSOLE_W();
 }
@@ -62,13 +55,15 @@ static bool invert = false;
 #define realbg() (invert ? fg : bg)
 
 void printf_ch_fb(char ch) {
-    while ((int)GET_CONSOLE_Y(console_pos) >= CONSOLE_H()) scroll_console();
+    if ((int)GET_CONSOLE_Y(console_pos) >= CONSOLE_H())
+        scroll_console((int)GET_CONSOLE_Y(console_pos) - CONSOLE_H() + 1);
 
     if (ch == '\n') {
         // Remove the cursor (if any)
         if (cursor) kputchar(' ', GET_CONSOLE_X(console_pos), GET_CONSOLE_Y(console_pos), realfg(), realbg());
         console_pos += (CONSOLE_W() - GET_CONSOLE_X(console_pos));
-        while ((int)GET_CONSOLE_Y(console_pos) >= CONSOLE_H()) scroll_console();
+        if ((int)GET_CONSOLE_Y(console_pos) >= CONSOLE_H())
+            scroll_console((int)GET_CONSOLE_Y(console_pos) - CONSOLE_H() + 1);
     } else {
         kputchar(ch, GET_CONSOLE_X(console_pos), GET_CONSOLE_Y(console_pos), realfg(), realbg());
         console_pos++;
@@ -591,13 +586,7 @@ void set_invert(bool newinvert) {
 int clear() {
     request_console();
 
-    uint8_t *p     = (uint8_t *)fb;
-    const size_t n = fb_height * fb_scanline;
-
-    for (size_t i = 0; i < n; i++) {
-        p[i] = (uint8_t)0;
-    }
-
+    memset(fb, 0, fb_height * fb_scanline);
     console_pos = 0;
 
     release_console();

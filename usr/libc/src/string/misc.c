@@ -2,14 +2,19 @@
 
 #include <stdint.h>
 
+// Allows 8-byte accesses to memory of any type and alignment
+typedef uint64_t __attribute__((may_alias, aligned(1))) unaligned_u64;
+
 /* Miscellaneous functions */
 
 void *memset(void *s, int c, size_t n) {
-    uint8_t *p = (uint8_t *)s;
+    void *d          = s;
+    uint64_t pattern = (uint8_t)c * 0x0101010101010101ULL; // c in every byte
+    size_t qwords    = n / 8;
+    size_t bytes     = n % 8;
 
-    for (size_t i = 0; i < n; i++) {
-        p[i] = (uint8_t)c;
-    }
+    asm volatile("rep stosq" : "+D"(d), "+c"(qwords) : "a"(pattern) : "memory");
+    asm volatile("rep stosb" : "+D"(d), "+c"(bytes) : "a"(pattern) : "memory");
 
     return s;
 }

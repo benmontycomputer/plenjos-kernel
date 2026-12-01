@@ -2,9 +2,10 @@
 
 #include <stdint.h>
 
-/* Copying functions */
 // Allows 8-byte accesses to memory of any type and alignment
 typedef uint64_t __attribute__((may_alias, aligned(1))) unaligned_u64;
+
+/* Copying functions */
 
 void *memcpy(void *dest, const void *src, size_t n) {
     void *d       = dest;
@@ -15,18 +16,6 @@ void *memcpy(void *dest, const void *src, size_t n) {
     asm volatile("rep movsb" : "+D"(d), "+S"(src), "+c"(bytes) : : "memory");
 
     return dest;
-}
-
-void *memset(void *s, int c, size_t n) {
-    void *d          = s;
-    uint64_t pattern = (uint8_t)c * 0x0101010101010101ULL; // c in every byte
-    size_t qwords    = n / 8;
-    size_t bytes     = n % 8;
-
-    asm volatile("rep stosq" : "+D"(d), "+c"(qwords) : "a"(pattern) : "memory");
-    asm volatile("rep stosb" : "+D"(d), "+c"(bytes) : "a"(pattern) : "memory");
-
-    return s;
 }
 
 void *memmove(void *dest, const void *src, size_t n) {
