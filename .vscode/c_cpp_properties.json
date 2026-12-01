@@ -6,7 +6,7 @@
                 "${workspaceFolder}/include",
                 "${workspaceFolder}/src"
             ],
-            "cStandard": "gnu11",
+            "cStandard": "gnu23",
             "cppStandard": "c++14",
             "intelliSenseMode": "macos-gcc-x64"
         }
