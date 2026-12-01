@@ -144,12 +144,18 @@ static heap_segment_info_t *kheap_segment_split(heap_segment_info_t *segment, si
     return new_segment;
 }
 
-static heap_segment_info_t *kheap_segment_merge(heap_segment_info_t *first, heap_segment_info_t *second) {
+static void kheap_segment_merge(heap_segment_info_t *first, heap_segment_info_t *second) {
     if (!first || !second || second <= first) {
         kout(KERNEL_PANIC, "kheap_segment_merge(): invalid arguments (first = %p, second = %p)\n");
     }
 
-    return NULL;
+    heap_segment_info_t *after = atomic_load(&second->next);
+
+    first->size += HEAP_HEADER_LEN + second->size;
+    atomic_store(&first->next, after);
+    if (after) atomic_store(&after->prev, first);
+
+    if (atomic_load(&kheap_last_segment) == second) atomic_store(&kheap_last_segment, first);
 }
 
 // TODO: is it safe to return this memory without clearing it?
@@ -242,7 +248,12 @@ void kfree_heap(const void *ptr) {
     }
 
     cur_seg->free = true;
-    // TODO: merge segments
+
+    heap_segment_info_t *next = atomic_load(&cur_seg->next);
+    if (next && next->free) kheap_segment_merge(cur_seg, next);
+
+    heap_segment_info_t *prev = atomic_load(&cur_seg->prev);
+    if (prev && prev->free) kheap_segment_merge(prev, cur_seg);
 
     unlock_kheap();
     if (ints) {
