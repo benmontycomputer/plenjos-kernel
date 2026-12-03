@@ -20,5 +20,5 @@ flex_array_hashmap_t *fah_new(key_func_t key_func, hash64_func_t key_hash_func);
 
 int fah_insert(flex_array_hashmap_t *fah, void *data, void **out_old);
 void *fah_get(flex_array_hashmap_t *fah, const char *key);
-int fah_each(flex_array_hashmap_t *fah, size_t start, ssize_t len, void (each_func)(void *item, void *func_args),
-             void *func_args);
+ssize_t fah_each(flex_array_hashmap_t *fah, size_t start, ssize_t len, void(each_func)(void *item, void *func_args),
+                 void *func_args);

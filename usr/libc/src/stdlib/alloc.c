@@ -213,7 +213,7 @@ void *realloc(void *ptr, size_t size) {
 
 void free(void *ptr) {
     if (ptr == NULL) {
-        printf("WARNING: tried to free a NULL ptr\n");
+        // Should not error
         return;
     }
 

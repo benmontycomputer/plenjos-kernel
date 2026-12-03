@@ -70,8 +70,8 @@ void *fah_get(flex_array_hashmap_t *fah, const char *key) {
     return NULL;
 }
 
-int fah_each(flex_array_hashmap_t *fah, size_t start, ssize_t len, void(each_func)(void *item, void *func_args),
-             void *func_args) {
+ssize_t fah_each(flex_array_hashmap_t *fah, size_t start, ssize_t len, void(each_func)(void *item, void *func_args),
+                 void *func_args) {
     ll_data_t *keys_data = (ll_data_t *)fah->keys_list->data;
     slnode_t *node       = keys_data->head;
 
@@ -81,21 +81,19 @@ int fah_each(flex_array_hashmap_t *fah, size_t start, ssize_t len, void(each_fun
     }
 
     if (start) {
-        return -ENOENT;
+        return 0;
     }
 
-    while (node && len) {
+    ssize_t cnt = 0;
+
+    while (node && len - cnt) {
         each_func(node->data, func_args);
 
         node = node->next;
-        len--;
+        cnt++;
     }
 
-    if (len) {
-        return -ENOENT;
-    }
-
-    return 0;
+    return cnt;
 }
 
 #define FAH_INITIAL_SIZE 32
