@@ -97,8 +97,7 @@ ssize_t vfs_write(vfs_handle_t *f, const void *buf, size_t len) {
     }
 
     if (f->backing_node->fsops->write == NULL) {
-        printf("vfs_write: write function is NULL\n");
-        return -EIO;
+        return -EROFS;
     }
 
     if (len > SSIZE_MAX) {
@@ -106,6 +105,42 @@ ssize_t vfs_write(vfs_handle_t *f, const void *buf, size_t len) {
     }
 
     return f->backing_node->fsops->write(f, buf, len);
+}
+
+bool vfs_node_is_read_only(const fscache_node_t *node) {
+    if (S_ISDIR(node->stat.mode)) {
+        return !(node->fsops && node->fsops->create_child);
+    }
+    if (S_ISREG(node->stat.mode)) {
+        return !(node->fsops && node->fsops->write);
+    }
+
+    // Devices and the like can be written to even on a read-only filesystem
+    return false;
+}
+
+int vfs_truncate(vfs_handle_t *f, off_t length) {
+    if (!f) {
+        return -EINVAL;
+    }
+
+    if (f->backing_node == NULL || f->backing_node->fsops == NULL) {
+        return -EIO;
+    }
+
+    if (S_ISDIR(f->backing_node->stat.mode)) {
+        return -EISDIR;
+    }
+
+    if ((f->access & ACCESS_WRITE) == 0) {
+        return -EBADF;
+    }
+
+    if (f->backing_node->fsops->truncate == NULL) {
+        return -EROFS;
+    }
+
+    return f->backing_node->fsops->truncate(f, length);
 }
 
 off_t vfs_seek(vfs_handle_t *f, off_t offset, vfs_seek_whence_t whence) {
@@ -266,6 +301,12 @@ int vfs_openat(vfs_handle_t *at, const char *path, syscall_open_flags_t flags, m
             goto cleanup_and_return;
         }
 
+        // Checked before permissions, so that this is what gets reported if both apply
+        if ((flags & SYSCALL_OPEN_FLAG_WRITE) && vfs_node_is_read_only(node)) {
+            res = -EROFS;
+            goto cleanup_and_return;
+        }
+
         access_t actual_access = access_check(node->stat.mode, node->stat.uid, node->stat.gid, uid);
         access_t handle_access = 0;
 
@@ -320,7 +361,7 @@ static int vfs_creatat(fscache_node_t *parent, const char *name, struct kstat st
 
     if (parent->fsops == NULL || parent->fsops->create_child == NULL) {
         printf("vfs_creatat: file system doesn't support create_child\n");
-        return -EIO;
+        return -EROFS;
     }
 
     fscache_node_t *new_node = fscache_allocate_node();
@@ -383,8 +424,7 @@ int vfs_mkdirat(vfs_handle_t *at, const char *path, struct kstat stat) {
         last_slash = last_slash ? last_slash + 1 : (char *)path;
 
         if (!parent->fsops || !parent->fsops->create_child) {
-            printf("vfs_mkdir: filesystem does not support create_child on path %s\n", path);
-            res = -EIO;
+            res = -EROFS;
             goto cleanup;
         }
 

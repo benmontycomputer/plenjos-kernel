@@ -36,8 +36,10 @@
 #define ENOTDIR      20 // Not a directory
 #define EISDIR       21 // Is a directory
 #define EMFILE       24 // Too many open files
+#define EFBIG        27 // File too large
 #define ENOSPC       28 // No space left on device
 #define ESPIPE       29 // Illegal seek
+#define EROFS        30 // Read-only filesystem
 #define ENAMETOOLONG 36 // Filename too long
 #define ENOTEMPTY    39 // Not empty
 

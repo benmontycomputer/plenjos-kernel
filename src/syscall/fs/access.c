@@ -23,6 +23,10 @@ static int syscall_routine_faccess(int fd, int mode, task_t *task) {
     if (mode & W_OK) wanted |= ACCESS_WRITE;
     if (mode & X_OK) wanted |= ACCESS_EXECUTE;
 
+    if ((mode & W_OK) && vfs_node_is_read_only(handle->backing_node)) {
+        return -EROFS;
+    }
+
     struct kstat stat = handle->backing_node->stat;
     access_t granted  = access_check(stat.mode, stat.uid, stat.gid, task->uid);
 

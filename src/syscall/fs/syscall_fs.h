@@ -49,6 +49,9 @@ int syscall_fs_helper_get_not_dir_handle(int fd, task_t *task, vfs_handle_t **ou
 ssize_t syscall_routine_read(int fd, void *buf, size_t count, task_t *task, mm_t *mm);
 ssize_t syscall_routine_write(int fd, const void *buf, size_t count, task_t *task);
 
+int syscall_routine_truncate(const char *path, off_t length, task_t *task);
+int syscall_routine_ftruncate(int fd, off_t length, task_t *task);
+
 // If mode_if_create is used, the only bits that are honored are the permission bits (lower 9) and the special bits
 // (next 3 lowest: setuid, setgid, sticky). The create and directory flags can't be specified simultaneously; if the
 // create flag is set, only regular files can be created.

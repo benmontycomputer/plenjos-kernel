@@ -19,12 +19,16 @@ static off_t fat32_directory_seek_func(vfs_handle_t *handle, off_t offset, vfs_s
 static int fat32_create_child_func(fscache_node_t *parent, const char *name, struct kstat stat, fscache_node_t *node);
 static ssize_t fat32_file_read_func(vfs_handle_t *handle, void *buf, size_t len);
 static ssize_t fat32_file_write_func(vfs_handle_t *handle, const void *buf, size_t len);
+static int fat32_file_truncate_func(vfs_handle_t *handle, off_t len);
 static off_t fat32_file_seek_func(vfs_handle_t *handle, off_t offset, vfs_seek_whence_t whence);
+static int fat32_drive_transfer(struct filesystem_fat32 *fs, uint32_t fat_lba, uint32_t fat_sectors, void *buffer,
+                                bool is_write, bool flush);
 
 // TODO: seek
 static const vfs_ops_block_t fat32_file_fsops = {
     .read        = fat32_file_read_func,
     .write       = fat32_file_write_func,
+    .truncate    = fat32_file_truncate_func,
     .seek        = fat32_file_seek_func,
     .load_node   = fat32_load_func,
     .unload_node = fat32_unload_func,
@@ -44,7 +48,7 @@ static int fat32_is_long_entry(void *entry) {
 
 int fat32_setup(struct filesystem_fat32 *fs, partition_t *partition) {
     if (!fs || !partition || !partition->drive) {
-        return -1;
+        return -EINVAL;
     }
 
     DRIVE_t *drive   = partition->drive;
@@ -65,14 +69,14 @@ int fat32_setup(struct filesystem_fat32 *fs, partition_t *partition) {
         uint8_t *bs_buf = kmalloc_heap(drive->logical_sector_size);
         if (!bs_buf) {
             printf("FAT32: OOM reading boot sector\n");
-            return -1;
+            return -ENOMEM;
         }
 
         ssize_t r = drive->read_sectors(drive, lba_act, 1, bs_buf);
         if (r < 0) {
             printf("FAT32: Failed to read boot sector (LBA %u)\n", lba_act);
             kfree_heap(bs_buf);
-            return -1;
+            return (int)r;
         }
 
         // Copy into the raw boot sector structure
@@ -83,7 +87,7 @@ int fat32_setup(struct filesystem_fat32 *fs, partition_t *partition) {
         fat_type_t detected = fat_detect_type(drive, lba_act, &fs->boot_sector_raw);
         if (detected != FAT_TYPE_32) {
             printf("Error: not a FAT32 filesystem (detected type %d)\n", detected);
-            return -1;
+            return -EINVAL;
         }
 
         fs->read_status |= 0x01; // Mark boot sector as read
@@ -92,49 +96,18 @@ int fat32_setup(struct filesystem_fat32 *fs, partition_t *partition) {
     if (fs->boot_sector.fat_size_32 == 0) {
         // Not a FAT32 filesystem
         printf("Error: Not a FAT32 filesystem (fat_size_32 is 0)\n");
-        return -1;
+        return -EINVAL;
     }
 
     if (fs->boot_sector.boot_sector_signature != 0xAA55) {
         // Invalid boot sector signature
         printf("Error: Invalid FAT32 boot sector signature: %.4x\n", fs->boot_sector.boot_sector_signature);
-        return -1;
+        return -EINVAL;
     }
 
     if (fs->boot_sector.generic.bytes_per_sector != drive->logical_sector_size) {
         printf("Warning: FAT32 bytes per sector (%u) does not match drive logical sector size (%u)\n",
                fs->boot_sector.generic.bytes_per_sector, drive->logical_sector_size);
-    }
-
-    if (!(fs->read_status & 0x02)) {
-        if (fs->boot_sector.fs_info == 0 || fs->boot_sector.fs_info == 0xFFFF) {
-            // No valid FSInfo sector
-            printf("Warning: No valid FSInfo sector\n");
-            memset(&fs->fsinfo, 0, sizeof(struct fat32_fsinfo));
-        } else {
-            // Read FSInfo sector
-            uint8_t *buffer = kmalloc_heap(drive->logical_sector_size);
-            if (!buffer) {
-                printf("Error: Could not allocate memory for FAT32 FSInfo sector read buffer\n");
-                return -1;
-            }
-            ssize_t res = drive->read_sectors(drive, (uint64_t)lba_act + (uint64_t)fs->boot_sector.fs_info, 1, buffer);
-            if (res < 0) {
-                printf("Error: Could not read FAT32 FSInfo sector\n");
-                kfree_heap(buffer);
-                return -1;
-            }
-            memcpy(&fs->fsinfo, buffer, sizeof(struct fat32_fsinfo));
-            kfree_heap(buffer);
-        }
-
-        fs->read_status |= 0x02; // Mark FSInfo as read
-    }
-
-    if (fs->fsinfo.lead_signature != 0x41615252 || fs->fsinfo.struct_signature != 0x61417272
-        || fs->fsinfo.trail_signature != 0xAA550000) {
-        printf("Warning: Invalid FAT32 FSInfo signatures\n");
-        memset(&fs->fsinfo, 0, sizeof(fs->fsinfo));
     }
 
     // Calculate total clusters
@@ -151,10 +124,11 @@ int fat32_setup(struct filesystem_fat32 *fs, partition_t *partition) {
 
     // Calculate factor between drive sector size and FAT sector size
     uint32_t fat_sector_size = fs->boot_sector.generic.bytes_per_sector;
-    // The sector size must be a multiple of 4 so that FAT entries never cross sectors
-    if (fat_sector_size == 0 || fat_sector_size % 4 != 0 || fs->drive->logical_sector_size % fat_sector_size != 0) {
+    // The sector size must be a multiple of 4 so that FAT entries never cross sectors, and FSInfo must fit in one
+    if (fat_sector_size < sizeof(struct fat32_fsinfo) || fat_sector_size % 4 != 0
+        || fs->drive->logical_sector_size % fat_sector_size != 0) {
         printf("Error: unsupported FAT32 sector size %u\n", fat_sector_size);
-        return -1;
+        return -EINVAL;
     }
     fs->factor = fs->drive->logical_sector_size / fat_sector_size;
 
@@ -162,7 +136,40 @@ int fat32_setup(struct filesystem_fat32 *fs, partition_t *partition) {
     fs->fat_cache_sector = 0;
     if (!fs->fat_cache) {
         printf("Error: Could not allocate memory for FAT32 FAT cache\n");
-        return -1;
+        return -ENOMEM;
+    }
+
+    if (!(fs->read_status & 0x02)) {
+        if (fs->boot_sector.fs_info == 0 || fs->boot_sector.fs_info == 0xFFFF) {
+            // No valid FSInfo sector
+            printf("Warning: No valid FSInfo sector\n");
+            memset(&fs->fsinfo, 0, sizeof(struct fat32_fsinfo));
+        } else {
+            // Read FSInfo sector
+            uint8_t *buffer = kmalloc_heap(fat_sector_size);
+            if (!buffer) {
+                printf("Error: Could not allocate memory for FAT32 FSInfo sector read buffer\n");
+                kfree_heap(fs->fat_cache);
+                return -ENOMEM;
+            }
+            int res = fat32_drive_transfer(fs, fs->boot_sector.fs_info, 1, buffer, false, false);
+            if (res < 0) {
+                printf("Error: Could not read FAT32 FSInfo sector\n");
+                kfree_heap(buffer);
+                kfree_heap(fs->fat_cache);
+                return res;
+            }
+            memcpy(&fs->fsinfo, buffer, sizeof(struct fat32_fsinfo));
+            kfree_heap(buffer);
+        }
+
+        fs->read_status |= 0x02; // Mark FSInfo as read
+    }
+
+    if (fs->fsinfo.lead_signature != FAT32_LEAD_SIGNATURE || fs->fsinfo.struct_signature != 0x61417272
+        || fs->fsinfo.trail_signature != 0xAA550000) {
+        printf("Warning: Invalid FAT32 FSInfo signatures\n");
+        memset(&fs->fsinfo, 0, sizeof(fs->fsinfo));
     }
 
     printf("FAT32: Total clusters: %u\n", fs->total_clusters);
@@ -172,9 +179,33 @@ int fat32_setup(struct filesystem_fat32 *fs, partition_t *partition) {
     return 0;
 }
 
+static int fat32_update_fsinfo(struct filesystem_fat32 *fs) {
+    // Without a valid FSInfo sector, writing would overwrite something else (even the boot sector)
+    if (fs->boot_sector.fs_info == 0 || fs->boot_sector.fs_info == 0xFFFF
+        || fs->fsinfo.lead_signature != FAT32_LEAD_SIGNATURE) {
+        return 0;
+    }
+
+    uint8_t *buffer = kmalloc_heap(fs->boot_sector.generic.bytes_per_sector);
+    if (!buffer) {
+        kout(KERNEL_WARN, "OOM: fat32_update_fsinfo: Could not allocate memory for FAT32 FSInfo sector buffer\n");
+        return -ENOMEM;
+    }
+
+    // fs_info counts FAT sectors, which may be smaller than drive sectors; fat32_drive_transfer() translates
+    int res = fat32_drive_transfer(fs, fs->boot_sector.fs_info, 1, buffer, false, false);
+    if (!res) {
+        memcpy(buffer, &fs->fsinfo, sizeof(struct fat32_fsinfo));
+        res = fat32_drive_transfer(fs, fs->boot_sector.fs_info, 1, buffer, true, true);
+    }
+
+    kfree_heap(buffer);
+    return res;
+}
+
 // Read FAT or cluster data, translating from FAT sector size to drive sector size
-static int fat32_drive_transfer(struct filesystem_fat32 *fs, uint32_t fat_lba, uint32_t fat_sectors,
-                                       void *buffer, bool is_write, bool flush) {
+static int fat32_drive_transfer(struct filesystem_fat32 *fs, uint32_t fat_lba, uint32_t fat_sectors, void *buffer,
+                                bool is_write, bool flush) {
     if (!fs || !buffer || fat_sectors == 0) {
         kout(KERNEL_PANIC, "fat32_drive_transfer_locked(): invalid args (%p %p %u)\n", fs, buffer, fat_sectors);
         return -EINVAL;
@@ -313,6 +344,153 @@ static int fat32_next_cluster(struct filesystem_fat32 *fs, uint32_t cluster, uin
     return 0;
 }
 
+// fs->lock must be held
+static int fat32_set_next_cluster(struct filesystem_fat32 *fs, uint32_t cluster, uint32_t value) {
+    uint32_t old;
+    int res = fat32_next_cluster(fs, cluster, &old); // loads the sector into fat_cache
+    if (res) return res;
+
+    uint32_t sector = fs->fat_cache_sector;
+    uint32_t offset = (cluster * 4) % fs->boot_sector.generic.bytes_per_sector;
+
+    uint32_t entry;
+    memcpy(&entry, &fs->fat_cache[offset], sizeof(entry));
+    entry = (entry & 0xF0000000) | (value & 0x0FFFFFFF); // keep the reserved top 4 bits
+    memcpy(&fs->fat_cache[offset], &entry, sizeof(entry));
+
+    for (uint32_t i = 0; i < fs->boot_sector.generic.num_fats; i++) {
+        res = fat32_drive_transfer(fs, sector + i * fs->sectors_per_fat, 1, fs->fat_cache, true, false);
+        if (res) return res;
+    }
+    fs->fat_cache_sector = sector; // the first write dropped it, but the buffer matches the disk
+    return 0;
+}
+
+#define FAT32_CLUSTER_FROM_DIR_ENTRY(dir_entry)                                                      \
+    ((uint32_t)0x0FFFFFFF                                                                            \
+     & (((uint32_t)dir_entry->first_cluster_high << 16) | ((uint32_t)dir_entry->first_cluster_low)))
+
+#define FAT32_END_OF_CHAIN 0x0FFFFFF8
+
+// Lock must be held; this function will also unset the cluster's next. Don't forget to write fsinfo back to disk!
+static int fat32_cluster_free(struct filesystem_fat32 *fs, uint32_t cluster) {
+    if (cluster < 2 || cluster >= fs->total_clusters + 2) {
+        return -EIO;
+    }
+
+    int res = fat32_set_next_cluster(fs, cluster, 0);
+    if (res) return res;
+
+    // Only do this if FSInfo is valid and count is known
+    if (fs->fsinfo.lead_signature == 0x41615252 && fs->fsinfo.free_cluster_count != 0xFFFFFFFF) {
+        fs->fsinfo.free_cluster_count++;
+    }
+
+    return 0;
+}
+
+// Lock must be held
+static int fat32_free_chain(struct filesystem_fat32 *fs, uint32_t cluster) {
+    while (cluster >= 2 && cluster < fs->total_clusters + 2) {
+        uint32_t next;
+        int res = fat32_next_cluster(fs, cluster, &next);
+        if (res) return res;
+
+        if ((res = fat32_cluster_free(fs, cluster))) return res;
+        cluster = next;
+    }
+
+    return 0;
+}
+
+static int fat32_sync_handle(vfs_handle_t *handle) {
+    vfs_fat32_cache_node_data_t *node_data        = (vfs_fat32_cache_node_data_t *)handle->backing_node->internal_data;
+    vfs_fat32_handle_instance_data_t *handle_data = (vfs_fat32_handle_instance_data_t *)handle->instance_data;
+
+    if (handle_data->generation == node_data->generation) return 0;
+
+    struct filesystem_fat32 *fs = node_data->fs;
+    uint32_t bytes_per_cluster = fs->boot_sector.generic.bytes_per_sector * fs->boot_sector.generic.sectors_per_cluster;
+
+    uint32_t cluster = FAT32_END_OF_CHAIN;
+
+    if (handle_data->seek_pos < node_data->dir_entry->file_size) {
+        cluster = FAT32_CLUSTER_FROM_DIR_ENTRY(node_data->dir_entry);
+        for (uint64_t i = handle_data->seek_pos / bytes_per_cluster; i > 0; i--) {
+            int res = fat32_next_cluster(fs, cluster, &cluster);
+            if (res) return res;
+            if (cluster < 2 || cluster >= FAT32_END_OF_CHAIN) return -EIO;
+        }
+    }
+
+    handle_data->current_cluster = cluster;
+    handle_data->pos_in_cluster  = handle_data->seek_pos % bytes_per_cluster;
+    handle_data->generation      = node_data->generation;
+
+    return 0;
+}
+
+// Writes the node's directory entry back into its parent directory. fs->lock must be held.
+static int fat32_write_dir_entry(vfs_fat32_cache_node_data_t *node_data) {
+    struct filesystem_fat32 *fs = node_data->fs;
+    uint32_t bytes_per_cluster = fs->boot_sector.generic.bytes_per_sector * fs->boot_sector.generic.sectors_per_cluster;
+
+    uint8_t *buf = kmalloc_heap(bytes_per_cluster);
+    if (!buf) return -ENOMEM;
+
+    int res = fat32_read_entry(fs, node_data->cluster, buf);
+    if (!res) {
+        memcpy(buf + node_data->offset, node_data->dir_entry, sizeof(struct fat32_directory_entry));
+        res = fat32_write_entry(fs, node_data->cluster, buf);
+    }
+
+    kfree_heap(buf);
+    return res;
+}
+
+// fs->lock must be held; len must be smaller than the current size
+static int fat32_shrink(fscache_node_t *node, uint32_t len) {
+    vfs_fat32_cache_node_data_t *node_data = (vfs_fat32_cache_node_data_t *)node->internal_data;
+
+    struct filesystem_fat32 *fs         = node_data->fs;
+    struct fat32_directory_entry *entry = node_data->dir_entry;
+    uint32_t bytes_per_cluster = fs->boot_sector.generic.bytes_per_sector * fs->boot_sector.generic.sectors_per_cluster;
+    uint32_t keep              = (uint32_t)(((uint64_t)len + bytes_per_cluster - 1) / bytes_per_cluster);
+
+    uint32_t last = 0;                                   // Last cluster to keep
+    uint32_t tail = FAT32_CLUSTER_FROM_DIR_ENTRY(entry); // First cluster to free
+
+    for (uint32_t i = 0; i < keep; i++) {
+        if (tail < 2 || tail >= fs->total_clusters + 2) return -EIO;
+        last = tail;
+
+        int res = fat32_next_cluster(fs, last, &tail);
+        if (res) return res;
+    }
+
+    // Update directory entry
+    struct fat32_directory_entry old = *entry;
+    entry->file_size                 = len;
+    if (keep == 0) {
+        entry->first_cluster_high = entry->first_cluster_low = 0;
+    }
+
+    int res = fat32_write_dir_entry(node_data);
+    if (res) {
+        *entry = old;
+        return res;
+    }
+    node->stat.size = (off_t)len;
+
+    // End the chain
+    if (keep && tail >= 2 && tail < fs->total_clusters + 2) {
+        if ((res = fat32_set_next_cluster(fs, last, 0x0FFFFFFF))) return res;
+    }
+
+    // Free the chain
+    return fat32_free_chain(fs, tail);
+}
+
 int fat32_mount(struct filesystem_fat32 *fs, fscache_node_t *mount_node) {
     vfs_fat32_cache_node_data_t *node_data = (vfs_fat32_cache_node_data_t *)mount_node->internal_data;
 
@@ -323,12 +501,6 @@ int fat32_mount(struct filesystem_fat32 *fs, fscache_node_t *mount_node) {
 
     return 0;
 }
-
-#define FAT32_CLUSTER_FROM_DIR_ENTRY(dir_entry)                                                      \
-    ((uint32_t)0x0FFFFFFF                                                                            \
-     & (((uint32_t)dir_entry->first_cluster_high << 16) | ((uint32_t)dir_entry->first_cluster_low)))
-
-#define FAT32_END_OF_CHAIN 0x0FFFFFF8
 
 /**
  * Counts how many clusters of a chain, starting at `cluster` and up to `max` of them, are consecutive on disk. *next is
@@ -642,7 +814,10 @@ static int fat32_load_func(fscache_node_t *node, const char *name, fscache_node_
         }
         *out_data->dir_entry = *entry;
 
-        out_data->fs = fs;
+        out_data->fs         = fs;
+        out_data->cluster    = it.cluster;
+        out_data->offset     = it.off - 32;
+        out_data->generation = 0;
 
         mode_t mode = 0777;
         if (entry->attr & FAT_ATTR_READ_ONLY) {
@@ -780,6 +955,8 @@ static int fat32_create_child_func(fscache_node_t *parent, const char *name, str
 static ssize_t fat32_file_transfer_locked(vfs_handle_t *handle, void *buf, size_t len, bool is_write) {
     vfs_fat32_cache_node_data_t *node_data        = (vfs_fat32_cache_node_data_t *)handle->backing_node->internal_data;
     vfs_fat32_handle_instance_data_t *handle_data = (vfs_fat32_handle_instance_data_t *)handle->instance_data;
+    int res                                       = fat32_sync_handle(handle); // Under the lock already
+    if (res) return (ssize_t)res;
 
     if (node_data->dir_entry->attr & FAT_ATTR_DIRECTORY) {
         kout(KERNEL_PANIC, "fat32_file_transfer(): this is a directory (so this is the wrong transfer func!)!\n");
@@ -813,7 +990,6 @@ static ssize_t fat32_file_transfer_locked(vfs_handle_t *handle, void *buf, size_
 
     uint8_t *ptr = (uint8_t *)buf;
     size_t done  = 0;
-    int res      = 0;
 
     while (done < len) {
         if (cluster < 2 || cluster >= FAT32_END_OF_CHAIN) {
@@ -883,7 +1059,7 @@ static ssize_t fat32_file_transfer_locked(vfs_handle_t *handle, void *buf, size_
 }
 
 static ssize_t fat32_file_transfer(vfs_handle_t *handle, void *buf, size_t len, bool is_write) {
-    vfs_fat32_cache_node_data_t *node_data        = (vfs_fat32_cache_node_data_t *)handle->backing_node->internal_data;
+    vfs_fat32_cache_node_data_t *node_data = (vfs_fat32_cache_node_data_t *)handle->backing_node->internal_data;
     excl_lock_acquire(&node_data->fs->lock);
     ssize_t res = fat32_file_transfer_locked(handle, buf, len, is_write);
     excl_lock_release(&node_data->fs->lock);
@@ -898,6 +1074,50 @@ static ssize_t fat32_file_write_func(vfs_handle_t *handle, const void *buf, size
     return fat32_file_transfer(handle, (void *)buf, len, true);
 }
 
+static int fat32_file_truncate_func(vfs_handle_t *handle, off_t len) {
+    if (len < 0) return -EINVAL;
+    if (len > 0xFFFFFFFF) return -EFBIG;
+
+    vfs_fat32_cache_node_data_t *node_data = (vfs_fat32_cache_node_data_t *)handle->backing_node->internal_data;
+    excl_lock_acquire(&node_data->fs->lock);
+
+    int res = 0;
+
+    /**
+     * For shrinking,
+     *  - update size on disk
+     *  - set first cluster to 0 if size is 0
+     *  - free the rest
+     *
+     * For growing,
+     *  - zero the old last cluster past the old size (otherwise we have stale data)
+     *  - allocate, zero, and link new clusters. free them and return -ENOSPC if the disk fills
+     *  - update the size and first cluster on disk
+     */
+
+    if (len == node_data->dir_entry->file_size) {
+        goto ret;
+    }
+
+    if (len < node_data->dir_entry->file_size) {
+        res = fat32_shrink(handle->backing_node, (uint32_t)len);
+    } else {
+        res = -ENOSPC;
+    }
+
+    struct filesystem_fat32 *fs = node_data->fs;
+    if (!res && fs->drive->flush) {
+        res = fs->drive->flush(fs->drive);
+    }
+
+    node_data->generation++;
+    fat32_update_fsinfo(fs);
+
+ret:
+    excl_lock_release(&node_data->fs->lock);
+    return res;
+}
+
 static off_t fat32_file_seek_func(vfs_handle_t *handle, off_t offset, vfs_seek_whence_t whence) {
     vfs_fat32_cache_node_data_t *node_data        = (vfs_fat32_cache_node_data_t *)handle->backing_node->internal_data;
     vfs_fat32_handle_instance_data_t *handle_data = (vfs_fat32_handle_instance_data_t *)handle->instance_data;
@@ -909,6 +1129,9 @@ static off_t fat32_file_seek_func(vfs_handle_t *handle, off_t offset, vfs_seek_w
     off_t target;
     off_t file_size            = (off_t)node_data->dir_entry->file_size;
     uint32_t bytes_per_cluster = fs->boot_sector.generic.bytes_per_sector * fs->boot_sector.generic.sectors_per_cluster;
+
+    target = (off_t)fat32_sync_handle(handle);
+    if (target) goto ret;
 
     off_t base;
     switch (whence) {

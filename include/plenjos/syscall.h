@@ -10,6 +10,8 @@ typedef enum {
     // Filesystem
     SYSCALL_READ = 0x01,
     SYSCALL_WRITE,
+    SYSCALL_TRUNCATE,
+    SYSCALL_FTRUNCATE,
     SYSCALL_OPEN,
     SYSCALL_CLOSE,
     SYSCALL_FSTATAT,

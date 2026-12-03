@@ -172,7 +172,7 @@ int devfs_root_load(fscache_node_t *node, const char *name, fscache_node_t *out)
 
     struct kstat stat = {
         .dev  = DEV_DEVFS,
-        .mode = DEVFS_ENDPOINT_MODE | is_block_endpoint(endpoint) ? S_IFBLK : S_IFCHR,
+        .mode = DEVFS_ENDPOINT_MODE | (is_block_endpoint(endpoint) ? S_IFBLK : S_IFCHR),
         .rdev = endpoint->dev,
     };
 
@@ -252,11 +252,11 @@ ssize_t devfs_endpoint_read(vfs_handle_t *handle, void *buf, size_t len) {
 
 ssize_t devfs_endpoint_write(vfs_handle_t *handle, const void *buf, size_t len) {
     endpoint_t *endpoint = devfs_get_endpoint_from_handle(handle);
-    if (!endpoint->driver || !endpoint->driver->write) {
-        kout(KERNEL_WARN, "devfs_endpoint_write(): driver or write func is NULL!\n");
+    if (!endpoint->driver) {
+        kout(KERNEL_WARN, "devfs_endpoint_write(): driver is NULL!\n");
         return -EIO;
     }
-    return endpoint->driver->write(handle, buf, len);
+    return endpoint->driver->write ? endpoint->driver->write(handle, buf, len) : -EROFS;
 }
 
 off_t devfs_endpoint_seek(vfs_handle_t *handle, off_t offset, vfs_seek_whence_t whence) {

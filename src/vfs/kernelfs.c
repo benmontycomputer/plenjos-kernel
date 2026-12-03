@@ -74,7 +74,7 @@ ssize_t kernelfs_write(vfs_handle_t *f, const void *buf, size_t len) {
     if (node && node->write) {
         return node->write(f, buf, len);
     }
-    return -EIO;
+    return node ? -EROFS : -EIO;
 }
 
 off_t kernelfs_seek(vfs_handle_t *f, off_t offset, vfs_seek_whence_t whence) {

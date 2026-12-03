@@ -37,6 +37,8 @@ typedef ssize_t (*vfs_read_func_t)(vfs_handle_t *handle, void *buf, size_t len);
 // The write function writes to a file
 typedef ssize_t (*vfs_write_func_t)(vfs_handle_t *handle, const void *buf, size_t len);
 
+typedef int (*vfs_truncate_func_t)(vfs_handle_t *handle, off_t len);
+
 // The seek function changes the current position in the file or directory
 typedef off_t (*vfs_seek_func_t)(vfs_handle_t *handle, off_t offset, vfs_seek_whence_t whence);
 
@@ -81,6 +83,7 @@ struct vfs_ops_block {
 
     vfs_read_func_t read;
     vfs_write_func_t write;
+    vfs_truncate_func_t truncate;
     vfs_seek_func_t seek;
     vfs_close_func_t close;
 
@@ -105,6 +108,10 @@ int vfs_close(vfs_handle_t *f);
 
 ssize_t vfs_read(vfs_handle_t *f, void *buf, size_t len);
 ssize_t vfs_write(vfs_handle_t *f, const void *buf, size_t len);
+int vfs_truncate(vfs_handle_t *f, off_t length);
+
+// Whether a node can't be modified because its filesystem doesn't support it. The node must be locked or referenced.
+bool vfs_node_is_read_only(const fscache_node_t *node);
 
 off_t vfs_seek(vfs_handle_t *f, off_t offset, vfs_seek_whence_t whence);
 

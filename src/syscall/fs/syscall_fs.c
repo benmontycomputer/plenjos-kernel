@@ -42,6 +42,19 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
         kfree_heap(kbuf);
         break;
     }
+    case SYSCALL_TRUNCATE: {
+        const char *path = NULL;
+        regs->rax = handle_string_arg(ARG1(regs), &path, mm);
+        if (path) {
+            regs->rax = (uint64_t)syscall_routine_truncate(path, ARG2(regs), task);
+            kfree_heap(path);
+        }
+        break;
+    }
+    case SYSCALL_FTRUNCATE: {
+        regs->rax = (uint64_t)syscall_routine_ftruncate((int)ARG1(regs), ARG2(regs), task);
+        break;
+    }
     case SYSCALL_OPEN: {
         const char *path = NULL;
         regs->rax        = handle_string_arg(ARG1(regs), &path, mm);

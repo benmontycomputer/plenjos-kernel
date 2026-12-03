@@ -39,6 +39,7 @@ struct fat32_boot_sector {
     uint16_t boot_sector_signature; // 0xAA55
 } __attribute__((packed));
 
+#define FAT32_LEAD_SIGNATURE 0x41615252
 struct fat32_fsinfo {
     uint32_t lead_signature; // 0x41615252
     uint8_t reserved1[480];
@@ -113,14 +114,16 @@ struct filesystem_fat32 {
 typedef struct vfs_fat32_cache_node_data {
     struct filesystem_fat32 *fs;
     struct fat32_directory_entry *dir_entry; // This will need to be changed when/if long entry support is added
-    uint64_t unused[2];
+    uint32_t cluster;
+    uint32_t offset;
+    uint64_t generation; // Invalidates handles' current_cluster if a file shrinks
 } __attribute__((packed)) vfs_fat32_cache_node_data_t;
 
 typedef struct vfs_fat32_handle_instance_data {
     uint64_t current_cluster; // Current extent location being read (lba offset)
     uint64_t pos_in_cluster;  // Offset within current extent
     uint64_t seek_pos;
-    uint64_t unused;
+    uint64_t generation;
 } __attribute__((packed)) vfs_fat32_handle_instance_data_t;
 
 int fat32_setup(struct filesystem_fat32 *fs, partition_t *partition);

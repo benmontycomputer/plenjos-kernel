@@ -9,7 +9,6 @@
 static int iso9660_load_func(fscache_node_t *node, const char *name, fscache_node_t *out);
 static int iso9660_unload_func(fscache_node_t *node);
 static ssize_t iso9660_directory_read_func(vfs_handle_t *handle, void *buf, size_t len);
-static int iso9660_create_child_func(fscache_node_t *parent, const char *name, struct kstat stat, fscache_node_t *node);
 static ssize_t iso9660_file_read_func(vfs_handle_t *handle, void *buf, size_t len);
 
 static const vfs_ops_block_t iso9660_file_fsops = {
@@ -20,7 +19,6 @@ static const vfs_ops_block_t iso9660_file_fsops = {
 static const vfs_ops_block_t iso9660_directory_fsops = {
     .read         = iso9660_directory_read_func,
     .load_node    = iso9660_load_func,
-    .create_child = iso9660_create_child_func,
     .unload_node  = iso9660_unload_func,
 };
 
@@ -367,11 +365,6 @@ static int iso9660_load_func(fscache_node_t *node, const char *name, fscache_nod
 
     kfree_heap(dir_buffer);
     return -ENOENT;
-}
-
-static int iso9660_create_child_func(fscache_node_t *parent, const char *name, struct kstat stat, fscache_node_t *node) {
-    // To be implemented
-    return -ENOSYS;
 }
 
 int iso9660_setup(struct filesystem_iso9660 *fs, DRIVE_t *drive, partition_t *partition, uint32_t partition_start_lba,
