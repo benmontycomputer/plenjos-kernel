@@ -247,8 +247,7 @@ void fsa_free(fixed_size_allocator_t *fsa, void *block) {
 
 fixed_size_allocator_t *fixed_size_allocator_new(size_t item_size) {
     if (item_size > (PAGE_LEN - sizeof(void *))) {
-        kout(KERNEL_PANIC, "fixed_size_allocator_new(): tried to allocate with item size %p (too big!)",
-             item_size);
+        kout(KERNEL_PANIC, "fixed_size_allocator_new(): tried to allocate with item size %p (too big!)", item_size);
         return NULL;
     }
 

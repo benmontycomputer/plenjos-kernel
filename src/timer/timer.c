@@ -8,113 +8,36 @@
 #include "memory/kmalloc.h"
 #include "pit.h"
 
-#include <stdatomic.h>
+mutex ktimer_head_lock     = MUTEX_INIT;
+struct ktimer *ktimer_head = NULL;
 
-struct timer_timeout timer_timeouts[TIMER_MAX_TIMEOUTS] = { 0 };
-
-static void task_wakeup_callback(struct timer_timeout *timeout) {
-    completion_t *data = (completion_t *)timeout->data;
-
-    complete(data);
-}
-
-int set_core_wakeup_timeout(uint64_t milliseconds, uint32_t core_id, uint64_t *started_at_out) {
-    for (int i = 0; i < TIMER_MAX_TIMEOUTS; i++) {
-        uint64_t expected = 0;
-        if (atomic_compare_exchange_strong(&(timer_timeouts[i].milliseconds), &expected, UINT64_MAX)) {
-            timer_timeouts[i].start_time = pit_count;
-            timer_timeouts[i].callback   = NULL;
-            timer_timeouts[i].core_id    = core_id;
-            atomic_store(&(timer_timeouts[i].milliseconds), milliseconds);
-            if (started_at_out) {
-                *started_at_out = timer_timeouts[i].start_time;
-            }
-            return i;
-        }
-    }
-    return -1;
+static void ktimer_add(struct ktimer *timer, uint64_t ms) {
+    bool _i = irq_save();
+    mutex_lock(&ktimer_head_lock);
+    timer->deadline      = pit_count + (PIT_INTERR_FREQ * ms + 999) / 1000 + 1;
+    struct ktimer **slot = &ktimer_head;
+    while (*slot && (*slot)->deadline < timer->deadline) slot = &(*slot)->next;
+    timer->next = *slot;
+    *slot       = timer;
+    mutex_unlock(&ktimer_head_lock);
+    irq_restore(_i);
 }
 
 int set_timeout(uint64_t milliseconds, timer_callback_func_t callback, void *data) {
     // TODO: make flags for PIT, HPET support
-
-    for (int i = 0; i < TIMER_MAX_TIMEOUTS; i++) {
-        uint64_t expected = 0;
-        if (atomic_compare_exchange_strong(&(timer_timeouts[i].milliseconds), &expected, UINT64_MAX)) {
-            timer_timeouts[i].start_time = pit_count;
-            timer_timeouts[i].callback   = callback;
-            timer_timeouts[i].data       = data;
-            atomic_store(&(timer_timeouts[i].milliseconds), milliseconds);
-            return i;
-        }
-    }
-    return -1;
-}
-
-// TODO: have some way of actually keeping track of this
-#define INTERRUPT_CORE 0
-
-uint64_t ksleep_nonblocking_ms(uint64_t milliseconds, uint32_t priority) {
-    // TODO: make this actually non-blocking
-    uint32_t curr_core = get_curr_core();
-
-    if (curr_core == (uint32_t)-1) {
-        panic("FATAL ERROR: curr_core = -1 in ksleep_nonblocking_ms\n");
-    }
-
-    if (curr_core == INTERRUPT_CORE) {
-        pit_sleep(milliseconds);
-        return milliseconds;
-    } else {
-        uint64_t end = 0;
-        int res      = set_core_wakeup_timeout(milliseconds, curr_core, &end);
-        if (res < 0) {
-            printf("WARN: ksleep_nonblocking_ms: couldn't set core wakeup timeout! Falling back to power-intensive "
-                   "sleeping methods.\n");
-            pit_sleep_nohlt(milliseconds);
-            return milliseconds;
-        }
-        end += milliseconds;
-
-        /* bool interrupts_were_enabled = are_interrupts_enabled();
-        uint32_t *prev_low_dwords    = NULL;
-        if (!interrupts_were_enabled) {
-            prev_low_dwords = (uint32_t *)kmalloc_heap(sizeof(uint32_t) * 128);
-            if (!prev_low_dwords) {
-                kout(KERNEL_SEVERE_FAULT, "OOM Error: unable to allocate memory for timer masks backup\n");
-                return -1;
-            }
-            ioapic_mask_all_except(2, prev_low_dwords, 128);
-
-            asm volatile("sti");
-        } */
-
-        while (pit_count < end) {
-            asm volatile("hlt");
-        }
-
-        /* if (interrupts_were_enabled == 0) {
-            asm volatile("cli");
-        }
-
-        if (prev_low_dwords) {
-            ioapic_restore_masks(prev_low_dwords, 128);
-            kfree_heap(prev_low_dwords);
-        } */
-
-        return (pit_count - end + milliseconds);
-    }
-}
-
-static void kthread_sleep_finish(struct timer_timeout *timeout) {
-    task_ready_safe((task_t *)timeout->data);
+    struct ktimer *t = kmalloc_heap(sizeof(*t)); // Can't alloc this on the stack because the function returns
+    if (!t) return -ENOMEM;
+    *t = (struct ktimer) { .done = COMPLETION_INIT, .callback = callback, .data = data };
+    ktimer_add(t, milliseconds);
+    return 0;
 }
 
 uint64_t kthread_sleep_ms(uint64_t ms) {
-    completion_t c = COMPLETION_INIT;
+    if (ms == 0) return 0;
+    struct ktimer t = { .done = COMPLETION_INIT };
 
-    set_timeout(ms, task_wakeup_callback, &c);
-    wait_for_completion(&c);
+    ktimer_add(&t, ms);
+    wait_for_completion(&t.done);
 
     return 0;
 }

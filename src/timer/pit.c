@@ -8,19 +8,15 @@
 #include "arch/x86_64/irq.h"
 #include "devices/io/ports.h"
 #include "lib/stdio.h"
+#include "memory/kmalloc.h"
 #include "timer.h"
 
 volatile uint64_t pit_count;
 
 static void pit_timer_callback(void *data) {
-    struct timer_timeout *timeout = (struct timer_timeout *)data;
-
-    if (timeout->callback) {
-        timeout->callback(timeout);
-    }
-
-    // Mark the timeout as unused
-    atomic_store(&(timeout->milliseconds), 0);
+    struct ktimer *t = data;
+    t->callback(t->data);
+    kfree_heap(t);
 }
 
 static void pit_irq(registers_t *regs, void *data) {
@@ -29,26 +25,22 @@ static void pit_irq(registers_t *regs, void *data) {
     pit_count++;
 
     // TODO: separate timers into PIT and HPET ones (or HPET only?)
-    struct timer_timeout *timer;
-    for (int i = 0; i < TIMER_MAX_TIMEOUTS; i++) {
-        timer       = &timer_timeouts[i];
-        uint64_t ms = atomic_load(&(timer->milliseconds));
-        if (ms != 0 && ms != UINT64_MAX) {
-            uint64_t elapsed = pit_count - timer->start_time;
-            if (elapsed >= ms) {
-                // Timeout reached
-                // Clear the timeout first to avoid re-entrancy issues
-                atomic_store(&(timer->milliseconds), UINT64_MAX);
-                if (timer->callback == NULL) {
-                    // IPI wakeup
-                    if (timer->core_id < MAX_CORES) {
-                        send_ipi(cpu_cores[timer->core_id].lapic_id, IPI_WAKEUP_IRQ + 32);
-                    }
-                    atomic_store(&(timer->milliseconds), 0);
-                } else {
-                    delegate_kernel_task(pit_timer_callback, timer);
-                }
-            }
+
+    // IRQ handler, so no need to check/disable interrupts
+    for (;;) {
+        mutex_lock(&ktimer_head_lock);
+        struct ktimer *t = ktimer_head;
+        if (!t || t->deadline > pit_count) {
+            mutex_unlock(&ktimer_head_lock);
+            break;
+        }
+        ktimer_head = t->next;
+        mutex_unlock(&ktimer_head_lock);
+
+        if (t->callback) {
+            delegate_kernel_task(pit_timer_callback, t);
+        } else {
+            complete(&t->done);
         }
     }
 
@@ -78,7 +70,7 @@ void pit_init() {
 
     pit_timer_install();
 
-    outb(0x43, 0b00110100); // square wave mode
+    outb(0x43, 0b00110100); // rate generator mode
     set_pit_count(PIT_FREQ / PIT_INTERR_FREQ);
 
     asm volatile("sti");
@@ -89,13 +81,7 @@ void pit_init() {
 void pit_sleep(uint64_t mills) {
     uint64_t end;
 
-    // Same calculation; potentially avoid multiplication overflow
-    // TODO: better way to avoid overflow?
-    if (PIT_INTERR_FREQ % 1000) {
-        end = pit_count + ((PIT_INTERR_FREQ * mills) / 1000);
-    } else {
-        end = pit_count + (PIT_INTERR_FREQ / 1000) * mills;
-    }
+    end = pit_count + (PIT_INTERR_FREQ * mills + 999) / 1000 + 1; // Add 1 in case first tick is immediate
 
     while (pit_count < end) {
         asm volatile("hlt");
@@ -105,16 +91,26 @@ void pit_sleep(uint64_t mills) {
 void pit_sleep_nohlt(uint64_t mills) {
     uint64_t end;
 
-    // Same calculation; potentially avoid multiplication overflow
-    // TODO: better way to avoid overflow?
-    if (PIT_INTERR_FREQ % 1000) {
-        end = pit_count + ((PIT_INTERR_FREQ * mills) / 1000);
-    } else {
-        end = pit_count + (PIT_INTERR_FREQ / 1000) * mills;
-    }
+    end = pit_count + (PIT_INTERR_FREQ * mills + 999) / 1000 + 1; // Add 1 in case first tick is immediate
 
     while (pit_count < end) {
         asm volatile("pause"); // Use pause instead of hlt because this core doesn't receive interrupts
         // TODO: should we have some mechanism for the interrupt core to send IPI to wake this one instead?
+    }
+}
+
+// At most 54 ms because of pit count limit
+void pit_oneshot_wait_ms(uint32_t ms) {
+    if (ms > 54) panic("pit_oneshot_wait_ms(): ms %u is greater than 54!\n", ms);
+
+    uint32_t count = (PIT_FREQ * ms) / 1000;
+
+    outb(0x61, (inb(0x61) & ~0x02) | 0x01); // channel 2 gate on, speaker off
+    outb(0x43, 0b10110000);                 // channel 2, low then high byte, mode 0
+    outb(0x42, count & 0xFF);
+    outb(0x42, count >> 8);
+
+    while (!(inb(0x61) & 0x20)) { // set when the count runs out
+        asm volatile("pause");
     }
 }

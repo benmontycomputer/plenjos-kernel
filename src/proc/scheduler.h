@@ -8,6 +8,8 @@ typedef void (*kernel_task_func_t)(void *);
 extern task_t *current[MAX_CORES];
 extern task_t *init_task;
 
+bool is_ktask_placeholder(task_t *task);
+
 void kill_task(task_t *task);
 
 // Loads mm on this core. Interrupts must be disabled.

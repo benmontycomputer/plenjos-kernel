@@ -43,6 +43,10 @@ task_t *current[MAX_CORES];
 static task_t ktask_placeholder = { 0 };
 static task_t ktask             = { 0 };
 
+bool is_ktask_placeholder(task_t *task) {
+    return task == &ktask_placeholder;
+}
+
 task_t *rq              = NULL;
 kernel_task_t *ktask_rq = NULL;
 

@@ -40,13 +40,13 @@ uint64_t apic_timer_tpms;
 static volatile uint64_t apic_timer_ticks[MAX_CORES] = { 0 };
 
 static void apic_timer_irq_handler(registers_t *regs, void *data) {
-    apic_send_eoi();
-
     uint32_t curr_core = get_curr_core();
     apic_timer_ticks[curr_core]++;
 
     if (cpu_cores[curr_core].online && (apic_timer_ticks[curr_core] % (1000 / SCHEDULER_TICK_HZ) == 0)) {
         ipi_wakeup_routine(regs, data);
+    } else {
+        apic_send_eoi();
     }
 }
 
@@ -57,14 +57,14 @@ void apic_calibrate_timer() {
 
     write_reg(APIC_TIMER_INITCNT, 0xFFFFFFFF);
 
-    pit_sleep(1000);
+    pit_oneshot_wait_ms(50);
 
     write_reg(APIC_LVT_TIMER, 0x10000);
 
     // Figure out how many APIC timer ticks have passed
     uint32_t apic_ticks    = read_reg(APIC_TIMER_CURRCNT);
     uint64_t apic_tmr_freq = (uint64_t)(0xFFFFFFFF - apic_ticks);
-    apic_timer_tpms        = apic_tmr_freq / 1000;
+    apic_timer_tpms        = apic_tmr_freq / 50;
 }
 
 /* void apic_timer_sleep(uint32_t mills) {
@@ -77,7 +77,7 @@ void apic_calibrate_timer() {
 
 void apic_start_timer() {
     write_reg(APIC_LVT_TIMER, 48 | 0x20000);
-    write_reg(APIC_TIMER_DIV, 0b111);
+    write_reg(APIC_TIMER_DIV, 0b11);
     write_reg(APIC_TIMER_INITCNT, apic_timer_tpms);
 }
 

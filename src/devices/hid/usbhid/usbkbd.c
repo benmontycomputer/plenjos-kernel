@@ -61,8 +61,8 @@ static inline void usbkbd_boot_send_from_packet(kbd_buffer_state_t *buffer_state
     kbd_buffer_push(buffer_state, event);
 }
 
-static void usbkbd_poll_timeout_func(struct timer_timeout *timeout) {
-    usb_interface_t *iface = (usb_interface_t *)timeout->data;
+static void usbkbd_poll_timeout_func(void *data) {
+    usb_interface_t *iface = (usb_interface_t *)data;
     struct usbhid_interface_driver_data *iface_driver_data
         = (struct usbhid_interface_driver_data *)iface->iface_driver_data;
 

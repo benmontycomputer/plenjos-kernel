@@ -53,7 +53,7 @@ void wq_wake_all(wait_queue_t *wq) {
 
 void wq_sleep_locked(wait_queue_t *wq) {
     task_t *task = current[get_curr_core()];
-    if (!task) panic("wait_for_completion() called in non-thread context!\n");
+    if (!task || is_ktask_placeholder(task)) panic("wait_for_completion() called in non-thread context!\n");
 
     task->q_next = NULL;
 

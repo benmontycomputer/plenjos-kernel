@@ -106,7 +106,7 @@ static int uhci_wait_td(volatile struct uhci_td *td, uint32_t timeout_ms) {
             return -1;
         }
 
-        ksleep_nonblocking_ms(1, UHCI_WAIT_PRIO);
+        pit_sleep(1);
         elapsed++;
     }
 
@@ -151,7 +151,7 @@ static int uhci_remove_qh(uhci_controller_t *controller, struct uhci_qh *qh) {
     if (ints) {
         asm volatile("sti");
     }
-    ksleep_nonblocking_ms(2, UHCI_WAIT_PRIO);
+    pit_sleep(2);
 
     return 0;
 }
@@ -448,8 +448,8 @@ struct uhci_dev_status_poll_args {
     void *callback_data;
 };
 
-static void uhci_dev_status_poll_callback(struct timer_timeout *data) {
-    struct uhci_dev_status_poll_args *args = (struct uhci_dev_status_poll_args *)data->data;
+static void uhci_dev_status_poll_callback(void *data) {
+    struct uhci_dev_status_poll_args *args = (struct uhci_dev_status_poll_args *)data;
 
     uint16_t port_status = uhci_read_register(args->controller, UHCI_IO_PORTSC1 + (args->port_num * 2));
 
@@ -500,7 +500,7 @@ static void uhci_device_connected_callback_func(void *data) {
 
     /* Clear the CSC bit (by writing 1 to it) */
     uhci_set_register_bits(args->controller, reg_offset, UHCI_PORTSCREG_CONN_STATUS_CHANGED);
-    ksleep_nonblocking_ms(100, UHCI_WAIT_PRIO);
+    pit_sleep(100);
 
     /* Verify connection status is still set */
     port_status = uhci_read_register(args->controller, UHCI_IO_PORTSC1 + (args->port_num * 2));
@@ -511,9 +511,9 @@ static void uhci_device_connected_callback_func(void *data) {
 
     /* Reset the port */
     uhci_set_register_bits(args->controller, reg_offset, UHCI_PORTSCREG_RESET);
-    ksleep_nonblocking_ms(100, UHCI_WAIT_PRIO);
+    pit_sleep(100);
     uhci_clear_register_bits(args->controller, reg_offset, UHCI_PORTSCREG_RESET);
-    ksleep_nonblocking_ms(50, UHCI_WAIT_PRIO);
+    pit_sleep(50);
     uhci_set_register_bits(args->controller, reg_offset, UHCI_PORTSCREG_PORT_ENABLE);
     port_status = uhci_read_register(args->controller, UHCI_IO_PORTSC1 + (args->port_num * 2));
 
@@ -522,7 +522,7 @@ static void uhci_device_connected_callback_func(void *data) {
     /* Wait for device enable (100ms max) */
     while (!(port_status & UHCI_PORTSCREG_PORT_ENABLE) && (cnt < 100)) {
         port_status = uhci_read_register(args->controller, UHCI_IO_PORTSC1 + (args->port_num * 2));
-        ksleep_nonblocking_ms(10, UHCI_WAIT_PRIO);
+        pit_sleep(10);
         cnt += 10;
     }
 
@@ -652,7 +652,7 @@ int uhci_init(uhci_controller_t *controller, pci_device_t *pci_dev) {
     uhci_clear_register_bits(controller, UHCI_IO_USBCMD, UHCI_CMDREG_RUN);
 
     uhci_set_register_bits(controller, UHCI_IO_USBCMD, UHCI_CMDREG_GLOBAL_RESET);
-    ksleep_nonblocking_ms(10, UHCI_WAIT_PRIO);
+    pit_sleep(10);
     uhci_clear_register_bits(controller, UHCI_IO_USBCMD, UHCI_CMDREG_GLOBAL_RESET);
 
     uhci_set_register_bits(controller, UHCI_IO_USBCMD, UHCI_CMDREG_HC_RESET);
