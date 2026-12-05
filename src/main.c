@@ -227,6 +227,12 @@ void kmain(void) {
 
     load_smp();
 
+    task_handles_t *init_handles = task_handles_new();
+    mm_t *init_mm = mm_new();
+
+    // Do this before start_scheduler() so init gets tid 1
+    init_task = create_task("init", NULL, init_mm, init_handles);
+
     start_scheduler();
 
     vfs_init();
@@ -241,8 +247,6 @@ void kmain(void) {
     }
 
     clear();
-
-    task_handles_t *init_handles = task_handles_new();
 
     vfs_handle_t *handle;
     int res = vfs_openat(NULL, "/dev/tty0", SYSCALL_OPEN_FLAG_READ, 0, 0, &handle);
@@ -268,10 +272,6 @@ void kmain(void) {
     if ((res = task_handles_alloc_fd(init_handles, handle) != 2)) {
         kout(KERNEL_PANIC, "Got res %d (should be 2) when allocating fd for init's stderr\n", res);
     }
-
-    mm_t *init_mm = mm_new();
-
-    init_task = create_task("init", NULL, init_mm, init_handles);
 
     debug_serial = true;
 

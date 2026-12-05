@@ -12,11 +12,8 @@
 #include "lib/stdio.h"
 #include "memory/detect.h"
 #include "proc/scheduler.h"
-#include "timer/hpet.h"
 #include "timer/pit.h"
 
-#include <cpuid.h>
-#include <stdbool.h>
 #include <stdint.h>
 
 void init_x86_64() {
@@ -43,7 +40,6 @@ void init_x86_64() {
     is_apic_enabled() ? kout(KERNEL_INFO, "APIC confirmed enabled.\n")
                       : kout(KERNEL_WARN, "Couldn't confirm APIC enabled.\n");
 
-    // hpet_init();
     pit_init();
     apic_calibrate_timer();
     apic_start_timer();

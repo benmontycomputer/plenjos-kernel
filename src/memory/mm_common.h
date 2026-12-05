@@ -28,7 +28,7 @@
 #define __PHYSICAL_MEMORY_EXTENSION__
 
 #define PHYSICAL_MEMORY_RESERVED         ((unsigned char)0)
-#define PHYSICAL_MEMORY_USEABLE          ((unsigned char)1)
+#define PHYSICAL_MEMORY_USABLE          ((unsigned char)1)
 #define PHYSICAL_MEMORY_ACPI_RECLAIMABLE ((unsigned char)2)
 #define PHYSICAL_MEMORY_ACPI_NVS         ((unsigned char)3)
 #define PHYSICAL_MEMORY_BADMEMORY        ((unsigned char)4)

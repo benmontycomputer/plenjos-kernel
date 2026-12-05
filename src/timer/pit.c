@@ -13,12 +13,6 @@
 
 volatile uint64_t pit_count;
 
-static void pit_timer_callback(void *data) {
-    struct ktimer *t = data;
-    t->callback(t->data);
-    kfree_heap(t);
-}
-
 static void pit_irq(registers_t *regs, void *data) {
     if (pit_count >= UINT64_MAX) pit_count = 0;
 
@@ -38,7 +32,12 @@ static void pit_irq(registers_t *regs, void *data) {
         mutex_unlock(&ktimer_head_lock);
 
         if (t->callback) {
-            delegate_kernel_task(pit_timer_callback, t);
+            int res = request_work(t->callback, t->data);
+            if (res) {
+                // TODO: handle better?
+                panic("pit_irq: request_work() returned %d!\n", res);
+            }
+            kfree_heap(t);
         } else {
             complete(&t->done);
         }
@@ -76,27 +75,6 @@ void pit_init() {
     asm volatile("sti");
 
     apic_send_eoi();
-}
-
-void pit_sleep(uint64_t mills) {
-    uint64_t end;
-
-    end = pit_count + (PIT_INTERR_FREQ * mills + 999) / 1000 + 1; // Add 1 in case first tick is immediate
-
-    while (pit_count < end) {
-        asm volatile("hlt");
-    }
-}
-
-void pit_sleep_nohlt(uint64_t mills) {
-    uint64_t end;
-
-    end = pit_count + (PIT_INTERR_FREQ * mills + 999) / 1000 + 1; // Add 1 in case first tick is immediate
-
-    while (pit_count < end) {
-        asm volatile("pause"); // Use pause instead of hlt because this core doesn't receive interrupts
-        // TODO: should we have some mechanism for the interrupt core to send IPI to wake this one instead?
-    }
 }
 
 // At most 54 ms because of pit count limit

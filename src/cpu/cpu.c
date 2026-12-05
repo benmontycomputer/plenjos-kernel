@@ -118,11 +118,9 @@ static void setup_other_core(struct limine_mp_info *mp_info) {
 
     idt_load();
 
-    // hpet_init();
-    // pit_init();
     apic_start_timer();
 
-    kout(KERNEL_INFO, "Useable memory on detected core %d: %p\n\n", (int)get_curr_core(), PHYS_MEM_USEABLE_LENGTH);
+    kout(KERNEL_INFO, "Usable memory on detected core %d: %p\n\n", (int)get_curr_core(), PHYS_MEM_USABLE_LENGTH);
 
     syscall_init_cpu();
 
@@ -154,7 +152,7 @@ static void setup_other_cores() {
 
         while (!cpu_cores[i].online) {
             // Wait for core to come online
-            pit_sleep(5);
+            pit_oneshot_wait_ms(5);
         }
     }
 }

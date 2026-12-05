@@ -21,9 +21,9 @@ extern uint64_t PAGING_MODE;
 extern uint64_t HHDM_OFFSET;
 extern uint64_t PHYS_MEM_HEAD;
 
-extern uint64_t PHYS_MEM_USEABLE_LENGTH;
-extern uint64_t PHYS_MEM_USEABLE_START;
-extern uint64_t PHYS_MEM_USEABLE_END;
+extern uint64_t PHYS_MEM_USABLE_LENGTH;
+extern uint64_t PHYS_MEM_USABLE_START;
+extern uint64_t PHYS_MEM_USABLE_END;
 
 #define FRAME_FLAG_USABLE 0x800000
 
@@ -32,7 +32,7 @@ struct phys_mem_free_frame {
     frame_t prev_free : PHYS_FRAME_BITS;
     frame_t next_free : PHYS_FRAME_BITS;
 
-    // most significant bit is useable; all others are refcnt
+    // most significant bit is usable; all others are refcnt
     uint32_t flags : 24;
 } __attribute__((packed));
 typedef struct phys_mem_free_frame phys_mem_free_frame_t;
@@ -60,7 +60,7 @@ static inline phys_mem_free_frame_t *phys_addr_to_frame_struct(physptr_t phys) {
 
 /* struct phys_mem_frame {
     uint32_t ref_cnt : 31;
-    uint32_t useable : 1;
+    uint32_t usable : 1;
 } __attribute__((packed));
 typedef struct phys_mem_frame phys_mem_frame_t;
 

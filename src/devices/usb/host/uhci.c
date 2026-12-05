@@ -106,7 +106,7 @@ static int uhci_wait_td(volatile struct uhci_td *td, uint32_t timeout_ms) {
             return -1;
         }
 
-        pit_sleep(1);
+        kthread_sleep_ms(1);
         elapsed++;
     }
 
@@ -151,7 +151,7 @@ static int uhci_remove_qh(uhci_controller_t *controller, struct uhci_qh *qh) {
     if (ints) {
         asm volatile("sti");
     }
-    pit_sleep(2);
+    kthread_sleep_ms(2);
 
     return 0;
 }
@@ -500,7 +500,7 @@ static void uhci_device_connected_callback_func(void *data) {
 
     /* Clear the CSC bit (by writing 1 to it) */
     uhci_set_register_bits(args->controller, reg_offset, UHCI_PORTSCREG_CONN_STATUS_CHANGED);
-    pit_sleep(100);
+    kthread_sleep_ms(100);
 
     /* Verify connection status is still set */
     port_status = uhci_read_register(args->controller, UHCI_IO_PORTSC1 + (args->port_num * 2));
@@ -511,9 +511,9 @@ static void uhci_device_connected_callback_func(void *data) {
 
     /* Reset the port */
     uhci_set_register_bits(args->controller, reg_offset, UHCI_PORTSCREG_RESET);
-    pit_sleep(100);
+    kthread_sleep_ms(100);
     uhci_clear_register_bits(args->controller, reg_offset, UHCI_PORTSCREG_RESET);
-    pit_sleep(50);
+    kthread_sleep_ms(50);
     uhci_set_register_bits(args->controller, reg_offset, UHCI_PORTSCREG_PORT_ENABLE);
     port_status = uhci_read_register(args->controller, UHCI_IO_PORTSC1 + (args->port_num * 2));
 
@@ -522,7 +522,7 @@ static void uhci_device_connected_callback_func(void *data) {
     /* Wait for device enable (100ms max) */
     while (!(port_status & UHCI_PORTSCREG_PORT_ENABLE) && (cnt < 100)) {
         port_status = uhci_read_register(args->controller, UHCI_IO_PORTSC1 + (args->port_num * 2));
-        pit_sleep(10);
+        kthread_sleep_ms(10);
         cnt += 10;
     }
 
@@ -652,7 +652,7 @@ int uhci_init(uhci_controller_t *controller, pci_device_t *pci_dev) {
     uhci_clear_register_bits(controller, UHCI_IO_USBCMD, UHCI_CMDREG_RUN);
 
     uhci_set_register_bits(controller, UHCI_IO_USBCMD, UHCI_CMDREG_GLOBAL_RESET);
-    pit_sleep(10);
+    kthread_sleep_ms(10);
     uhci_clear_register_bits(controller, UHCI_IO_USBCMD, UHCI_CMDREG_GLOBAL_RESET);
 
     uhci_set_register_bits(controller, UHCI_IO_USBCMD, UHCI_CMDREG_HC_RESET);

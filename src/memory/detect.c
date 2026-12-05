@@ -23,27 +23,27 @@ uint64_t PHYS_MEM_HEAD;
 uint64_t TSS_STACK_ADDR;
 uint64_t KERNEL_HEAP_START_ADDR;
 
-uint64_t PHYS_MEM_USEABLE_LENGTH;
-uint64_t PHYS_MEM_USEABLE_START;
-uint64_t PHYS_MEM_USEABLE_END;
+uint64_t PHYS_MEM_USABLE_LENGTH;
+uint64_t PHYS_MEM_USABLE_START;
+uint64_t PHYS_MEM_USABLE_END;
 
 phys_mem_free_frame_t *phys_mem_frame_map;
 phys_mem_free_frame_t *phys_mem_frame_map_next_free;
 uint64_t phys_mem_frame_map_size;
 
 uint64_t phys_mem_total_frames   = 0;
-uint64_t last_useable_phys_frame = 0;
+uint64_t last_usable_phys_frame = 0;
 
 void parse_memmap_limine(struct limine_memmap_response *memmap_response) {
-    uint64_t phys_mem_useable_frames = 0;
+    uint64_t phys_mem_usable_frames = 0;
 
     memmap.mem_entries     = memmap_response->entries;
     memmap.mem_entry_count = memmap_response->entry_count;
 
     for (size_t i = 0; i < memmap.mem_entry_count; i++) {
         if (memmap.mem_entries[i]->type == LIMINE_MEMMAP_USABLE) {
-            phys_mem_useable_frames += memmap.mem_entries[i]->length;
-            last_useable_phys_frame  = memmap.mem_entries[i]->base + memmap.mem_entries[i]->length - PAGE_LEN;
+            phys_mem_usable_frames += memmap.mem_entries[i]->length;
+            last_usable_phys_frame  = memmap.mem_entries[i]->base + memmap.mem_entries[i]->length - PAGE_LEN;
         }
 
         phys_mem_total_frames += memmap.mem_entries[i]->length;
@@ -51,9 +51,9 @@ void parse_memmap_limine(struct limine_memmap_response *memmap_response) {
 
     phys_mem_frame_map_size = ((phys_mem_total_frames + PAGE_LEN - 1) / PAGE_LEN) * sizeof(phys_mem_free_frame_t);
 
-    printf("Total useable physical memory: %dMiB\nTotal physical memory: %dMiB\nLast useable physical frame: %p\nNeed "
+    printf("Total usable physical memory: %dMiB\nTotal physical memory: %dMiB\nLast usable physical frame: %p\nNeed "
            "to allocate %dMiB for table.\n",
-           (int)(phys_mem_useable_frames >> 20), (int)(phys_mem_total_frames >> 20), last_useable_phys_frame,
+           (int)(phys_mem_usable_frames >> 20), (int)(phys_mem_total_frames >> 20), last_usable_phys_frame,
            (int)(phys_mem_frame_map_size >> 20));
 
     for (size_t i = 0; i < memmap.mem_entry_count; i++) {

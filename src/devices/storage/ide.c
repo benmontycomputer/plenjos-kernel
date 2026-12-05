@@ -11,7 +11,7 @@
 # include "lib/string.h"
 # include "mbr.h"
 # include "memory/kmalloc.h"
-# include "timer/pit.h"
+# include "timer/timer.h"
 
 # ifdef __KERNEL_SUPPORT_DEV_STORAGE_ATA
 #  include "devices/storage/ata/ata.h"
@@ -105,7 +105,7 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
 
     /* Send IDENTIFY command */
     outb(channel->cmd_base + ATA_REG_COMMAND, ATA_CMD_IDENTIFY);
-    pit_sleep(1); // Wait 1ms for device to respond
+    kthread_sleep_ms(1); // Wait 1ms for device to respond
 
     /* Read status */
     status = inb(channel->cmd_base + ATA_REG_STATUS);
@@ -143,7 +143,7 @@ static enum ata_device_type ide_probe_device(struct ide_channel *channel, int dr
 
         // Now, send the IDENTIFY PACKET command (for packet devices)
         outb(channel->cmd_base + ATA_REG_COMMAND, ATA_CMD_IDENTIFY_PACKET);
-        pit_sleep(1); // Wait 1ms for device to respond
+        kthread_sleep_ms(1); // Wait 1ms for device to respond
     } else {
         if (lba1 == 0 && lba2 == 0) {
             type = ATADEV_PATA; // PATA device

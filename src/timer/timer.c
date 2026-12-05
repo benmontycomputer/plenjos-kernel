@@ -2,7 +2,6 @@
 
 #include "arch/x86_64/apic/ioapic.h"
 #include "arch/x86_64/common.h"
-#include "hpet.h"
 #include "lib/stdio.h"
 #include "lib/sync.h"
 #include "memory/kmalloc.h"
@@ -23,7 +22,7 @@ static void ktimer_add(struct ktimer *timer, uint64_t ms) {
     irq_restore(_i);
 }
 
-int set_timeout(uint64_t milliseconds, timer_callback_func_t callback, void *data) {
+int set_timeout(uint64_t milliseconds, work_func_t callback, void *data) {
     // TODO: make flags for PIT, HPET support
     struct ktimer *t = kmalloc_heap(sizeof(*t)); // Can't alloc this on the stack because the function returns
     if (!t) return -ENOMEM;

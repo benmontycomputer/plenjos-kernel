@@ -54,7 +54,7 @@ uint64_t find_next_free_frame() {
     fm2 = frame;
 
     if (!(frame->flags & FRAME_FLAG_USABLE)) {
-        printf("Unuseable frame (virt address %p) listed in memory map. This is likely due to corruption. Halt!\n",
+        printf("Unusable frame (virt address %p) listed in memory map. This is likely due to corruption. Halt!\n",
                frame);
         hcf();
     }

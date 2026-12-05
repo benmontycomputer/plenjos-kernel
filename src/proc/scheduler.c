@@ -19,40 +19,32 @@
 
 #define MAX_KERNEL_TASKS 8192
 
-/* TODO: IMPORTANT: if we have 2 kernel tasks alternating time on one CPU, their stacks would currently be the same,
- * leading to corruption as RSP is switched but push/pop could interfere with the other process' stack. Each kernel task
- * should have its own stack if it can alternate time with another. */
-
 /**
- * Note: most of these function should not be called with interrupts enabled.
+ * Note: many of these functions should not be called with interrupts enabled.
  */
-
-typedef struct kernel_task kernel_task_t;
-
-struct kernel_task {
-    _Atomic(kernel_task_func_t) func;
-    void *arg;
-
-    kernel_task_t *rq_next;
-};
-
-fixed_size_allocator_t _ktask_fsa = FSA_DEFAULT(sizeof(kernel_task_t));
 
 task_t *current[MAX_CORES];
 
-static task_t ktask_placeholder = { 0 };
-static task_t ktask             = { 0 };
+static task_t ktask = { .cwd = "/" };
 
-bool is_ktask_placeholder(task_t *task) {
-    return task == &ktask_placeholder;
-}
+#define WORKERS 16
 
-task_t *rq              = NULL;
-kernel_task_t *ktask_rq = NULL;
+struct work {
+    work_func_t func;
+    void *data;
+    struct work *next;
+};
 
-static mutex current_lock  = MUTEX_INIT;
-static mutex rq_lock       = MUTEX_INIT;
-static mutex ktask_rq_lock = MUTEX_INIT;
+static fixed_size_allocator_t _work_fsa = FSA_DEFAULT(sizeof(struct work));
+static wait_queue_t work_wq             = WQ_INIT;
+static struct work *work_queue          = NULL; // Protected by work_wq lock
+static task_t *worker_threads[WORKERS];
+static task_handles_t worker_handles = { 0 };
+
+static task_t *rq = NULL;
+
+static mutex current_lock = MUTEX_INIT;
+static mutex rq_lock      = MUTEX_INIT;
 
 // Set by kill_task() for a remote core that is still running; cleared once the core leaves it
 static _Atomic bool kill_pending[MAX_CORES];
@@ -84,14 +76,6 @@ void lock_rq() {
 
 void unlock_rq() {
     mutex_unlock(&rq_lock);
-}
-
-static void lock_ktask_rq() {
-    mutex_lock(&ktask_rq_lock);
-}
-
-static void unlock_ktask_rq() {
-    mutex_unlock(&ktask_rq_lock);
 }
 
 static task_t *rq_pop() {
@@ -157,11 +141,55 @@ void switch_mm(mm_t *mm) {
     if (old && old != kernel_mm) mm_unref(old);
 }
 
+__attribute__((noreturn)) //
+static void worker_thread() {
+    asm volatile("sti");
+    for (;;) {
+        struct work *w;
+        wq_wait_event_update(
+            &work_wq, work_queue != NULL, , do {
+                w          = work_queue;
+                work_queue = work_queue->next;
+            } while (0));
+
+        w->func(w->data);
+
+        bool _i = irq_save();
+        fsa_free(&_work_fsa, w);
+        irq_restore(_i);
+    }
+}
+
+int request_work(work_func_t func, void *arg) {
+    bool _i        = irq_save();
+    struct work *w = fsa_alloc(&_work_fsa);
+    irq_restore(_i);
+
+    if (!w) {
+        return -ENOMEM;
+    }
+
+    w->func = func;
+    w->data = arg;
+    w->next = NULL;
+
+    wq_signal(
+        &work_wq,
+        do {
+            struct work **slot = &work_queue;
+            while (*slot) slot = &(*slot)->next;
+            *slot = w;
+        } while (0),
+        false);
+
+    return 0;
+}
+
 // NOTE: caller must still call cpu_scheduler_task() if killing the current task; this function does not IPI the current
 // core as the IPI would be received later on and interrupt something else. If the task is running on another core, this
 // waits for that core to leave it, so don't call this while holding any locks.
 void kill_task(task_t *task) {
-    bool _i           = irq_save();
+    bool _i            = irq_save();
     uint32_t curr_core = get_curr_core();
     uint32_t target    = MAX_CORES; // None
 
@@ -191,8 +219,7 @@ void kill_task(task_t *task) {
     uint64_t spins = 0;
     while (atomic_load_explicit(&kill_pending[target], __ATOMIC_ACQUIRE)) {
         if (++spins == KILL_ACK_SPIN_LIMIT) {
-            kout(KERNEL_WARN, "kill_task(): core %d didn't acknowledge killing task %d\n", (int)target,
-                 (int)task->tid);
+            kout(KERNEL_WARN, "kill_task(): core %d didn't acknowledge killing task %d\n", (int)target, (int)task->tid);
             break;
         }
         asm volatile("pause");
@@ -240,7 +267,7 @@ void ipi_wakeup_routine(registers_t *regs, void *data) {
     lock_current();
 
     // Check again w/ lock acquired
-    if (current[curr_core] == &ktask_placeholder || current[curr_core] == &ktask) {
+    if (current[curr_core] == &ktask) {
         unlock_current();
         return;
     }
@@ -248,10 +275,10 @@ void ipi_wakeup_routine(registers_t *regs, void *data) {
     if (current[curr_core]) {
         // Don't preempt kernel code
         // TODO: get rid of this
-        if ((regs->iret_cs & 3) == 0) {
+        /* if ((regs->iret_cs & 3) == 0) {
             unlock_current();
             return;
-        }
+        } */
 
         task_t *task       = current[curr_core];
         current[curr_core] = NULL;
@@ -338,6 +365,23 @@ void populate_ktask(mm_t *mm) {
 
 void start_scheduler() {
     cpu_cores[0].online = true;
+
+    for (int i = 0; i < WORKERS; i++) {
+        task_t *task = create_task("kernel_worker", &ktask, kernel_mm, &worker_handles);
+        if (!task) {
+            panic("start_scheduler(): couldn't create worker!\n");
+        }
+
+        worker_threads[i] = task;
+
+        uint64_t *sp = (uint64_t *)task->kstack_top;
+        *--sp        = (uint64_t)0;
+        *--sp        = (uint64_t)worker_thread; // kcontext_resume returns here
+        for (int i = 0; i < 6; i++) *--sp = 0;  // rbp, rbx, r12-r15
+        task->thread_state.rsp = (uint64_t)sp;
+
+        task_ready_safe(task);
+    }
 }
 
 void stop_scheduler() {
@@ -366,8 +410,8 @@ void block(wait_queue_t *wq, task_t *task) {
 
 __attribute__((noreturn)) //
 void cpu_scheduler_task_c(uint32_t curr_core) {
-    // Clear the core's current process and tell kill_task() that this core has left the old thread. Doing both under the
-    // lock means kill_task() can't flag this core for the old thread afterwards and hit whatever runs next.
+    // Clear the core's current process and tell kill_task() that this core has left the old thread. Doing both under
+    // the lock means kill_task() can't flag this core for the old thread afterwards and hit whatever runs next.
     lock_current();
     current[curr_core] = NULL;
     atomic_store_explicit(&kill_pending[curr_core], false, __ATOMIC_RELEASE);
@@ -376,38 +420,6 @@ void cpu_scheduler_task_c(uint32_t curr_core) {
     if (!cpu_cores[curr_core].online) {
         hcf();
     }
-
-    lock_ktask_rq();
-    while (ktask_rq) {
-        // There's a kernel task to run
-        kernel_task_func_t func = ktask_rq->func;
-        void *arg               = ktask_rq->arg;
-
-        kernel_task_t *old = ktask_rq;
-        ktask_rq           = ktask_rq->rq_next;
-
-        fsa_free(&_ktask_fsa, old);
-
-        unlock_ktask_rq();
-
-        lock_current();
-        current[curr_core] = &ktask_placeholder;
-        unlock_current();
-
-        asm volatile("sti");
-        // Execute the kernel task. Interrupts are enabled in this function so the interrupt core can still get
-        // interrupts that might e.g. schedule ktasks that could then be processed on another core.
-        func(arg);
-        asm volatile("cli"); // Disable interrupts just in case func() enabled them
-
-        lock_current();
-        current[curr_core] = NULL;
-        unlock_current();
-
-        lock_ktask_rq();
-    }
-
-    unlock_ktask_rq();
 
     // Pick the thread and mark it RUNNING under the lock, and keep using the local copy afterwards. Otherwise a
     // concurrent kill_task() could mark it DEAD between the pop and our write, and we would overwrite DEAD with
@@ -437,50 +449,8 @@ void cpu_scheduler_task_c(uint32_t curr_core) {
         asm volatile("sti");
         asm volatile("hlt");
         asm volatile("cli");
-        if (ktask_rq || rq) {
+        if (rq) {
             cpu_scheduler_task();
         }
     }
-}
-
-int delegate_kernel_task(kernel_task_func_t func, void *arg) {
-    // This blocks interrupts and can also be called from an IRQ handler, so we should keep it as fast as possible
-
-    bool ints = are_interrupts_enabled();
-    if (ints) {
-        asm volatile("cli");
-    }
-
-    int res             = 0;
-    kernel_task_t *task = (kernel_task_t *)fsa_alloc(&_ktask_fsa);
-
-    if (!task) {
-        res = -ENOMEM;
-        goto cleanup;
-    }
-
-    task->rq_next = NULL;
-    task->func    = func;
-    task->arg     = arg;
-
-    lock_ktask_rq();
-
-    kernel_task_t **link = &ktask_rq;
-
-    while (*link) {
-        link = &((*link)->rq_next);
-    }
-
-    *link = task;
-
-    unlock_ktask_rq();
-
-cleanup:
-    if (ints) {
-        asm volatile("sti");
-    }
-
-    send_wakeup_ipi();
-
-    return res;
 }

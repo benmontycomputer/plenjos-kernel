@@ -3,7 +3,7 @@
 #include "cpu/cpu.h"
 #include "proc/task.h"
 
-typedef void (*kernel_task_func_t)(void *);
+typedef void (*work_func_t)(void *);
 
 extern task_t *current[MAX_CORES];
 extern task_t *init_task;
@@ -33,8 +33,7 @@ extern void cpu_scheduler_task(void);
 // DO NOT call this! It should only be called from assembly.
 void cpu_scheduler_task_c(uint32_t curr_core);
 
-// IMPORTANT: interrupts must remain DISABLED for the duration of this function, or its stack could get overwritten.
-int delegate_kernel_task(kernel_task_func_t func, void *arg);
+int request_work(work_func_t func, void *arg);
 
 void populate_ktask(mm_t *mm);
 void start_scheduler(void);
