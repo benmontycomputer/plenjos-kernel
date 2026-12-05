@@ -51,7 +51,7 @@ static void apic_timer_irq_handler(registers_t *regs, void *data) {
 }
 
 void apic_calibrate_timer() {
-    irq_register_routine(16, apic_timer_irq_handler, NULL);
+    irq_set_handler(16, apic_timer_irq_handler, NULL);
 
     write_reg(APIC_TIMER_DIV, 0b11);
 

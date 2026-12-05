@@ -294,8 +294,8 @@ static void ide_irq_routine(registers_t *regs, void *data) {
 
 void ide_init() {
     // IDE currently only supports legacy channels, not PCI IDE controllers w/ different I/O bases
-    irq_register_routine(IDE_PRIMARY_IRQ, ide_irq_routine, &legacy_ide_channels[0]);
-    irq_register_routine(IDE_SECONDARY_IRQ, ide_irq_routine, &legacy_ide_channels[1]);
+    irq_install(IDE_PRIMARY_IRQ, false, ide_irq_routine, &legacy_ide_channels[0]);
+    irq_install(IDE_SECONDARY_IRQ, false, ide_irq_routine, &legacy_ide_channels[1]);
 
     int master = ide_probe_device(&legacy_ide_channels[0], 0, &legacy_ide_devices[0]);
     int slave  = ide_probe_device(&legacy_ide_channels[0], 1, &legacy_ide_devices[1]);
@@ -303,7 +303,7 @@ void ide_init() {
     if (!(master || slave)) {
         // No device(s) found on primary channel
         kout(KERNEL_INFO, "Unregistering primary IDE IRQ handler\n");
-        irq_unregister_routine(IDE_PRIMARY_IRQ);
+        irq_uninstall(IDE_PRIMARY_IRQ, false);
     }
 
     master = ide_probe_device(&legacy_ide_channels[1], 0, &legacy_ide_devices[2]);
@@ -311,7 +311,7 @@ void ide_init() {
     if (!(master || slave)) {
         // No device(s) found on secondary channel
         kout(KERNEL_INFO, "Unregistering secondary IDE IRQ handler\n");
-        irq_unregister_routine(IDE_SECONDARY_IRQ);
+        irq_uninstall(IDE_SECONDARY_IRQ, false);
     }
 }
 

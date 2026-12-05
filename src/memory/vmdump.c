@@ -224,7 +224,7 @@ void vm_dump(const char *label, pml4_t *pml4, uint32_t halves) {
     add_region(&ctx, "tss stacks", TSS_REGION_BASE, TSS_STACK_ADDR);
     add_region(&ctx, "hhdm", HHDM_OFFSET, HHDM_OFFSET + (1ULL << 40));
     add_region(&ctx, "lapic", LAPIC_BASE, LAPIC_BASE + PAGE_LEN);
-    add_region(&ctx, "ioapic", IOAPIC_ADDR, IOAPIC_ADDR + PAGE_LEN);
+    // add_region(&ctx, "ioapic", IOAPIC_ADDR, IOAPIC_ADDR + PAGE_LEN);
     add_region(&ctx, "ld.so", LINKER_OFFS, LINKER_OFFS + (16ULL << 20));
     add_region(&ctx, "user dso area", 0x00007F0000000000ULL, 0x00007FFF00000000ULL);
     add_region(&ctx, "user stacks 0-7", 0x00007FFF8FF00000ULL, 0x0000800000000000ULL);

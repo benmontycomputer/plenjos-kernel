@@ -217,11 +217,11 @@ static int ps2_reset_device(int port) {
 }
 
 static void register_keyboard_irq(void *data) {
-    irq_register_routine(KEYBOARD_IRQ, keyboard_irq_routine, data);
+    irq_install(KEYBOARD_IRQ, false, keyboard_irq_routine, data);
 }
 
 static void unregister_keyboard_irq() {
-    irq_unregister_routine(KEYBOARD_IRQ);
+    irq_uninstall(KEYBOARD_IRQ, false);
 }
 
 // TODO: make sure we are in set 2

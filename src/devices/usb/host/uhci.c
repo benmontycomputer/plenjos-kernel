@@ -562,8 +562,6 @@ static void uhci_irq_routine(registers_t *regs, void *data) {
     uhci_write_register(controller, UHCI_IO_USBSTS, status & 0x07); /* Clear INT, ERR, etc. */
 
     apic_send_eoi();
-
-    printf("uhci: irq: status = %.4x", status);
 }
 
 int uhci_init(uhci_controller_t *controller, pci_device_t *pci_dev) {
@@ -778,10 +776,10 @@ int uhci_init(uhci_controller_t *controller, pci_device_t *pci_dev) {
     }
 
     /* Register IRQ */
-    uint32_t irq_no = pci_read(pci_dev->bus, pci_dev->device, pci_dev->function, PCI_REG_INTERRUPT_NO);
+    uint32_t irq_no = pci_read(pci_dev->bus, pci_dev->device, pci_dev->function, PCI_REG_INTERRUPT_NO) & 0xFF;
 
     printf("uhci: registering irq %u\n", irq_no);
-    irq_register_routine(irq_no, uhci_irq_routine, controller);
+    irq_install(irq_no, true, uhci_irq_routine, controller);
 
     data->controller                = controller;
     data->desired_status_set_mask   = UHCI_PORTSCREG_CONN_STATUS_CHANGED;

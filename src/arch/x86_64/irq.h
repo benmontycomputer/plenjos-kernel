@@ -15,5 +15,8 @@
 
 void irq_handler(registers_t *regs);
 
-void irq_register_routine(int index, void (*routine)(registers_t *r, void *data), void *data);
-void irq_unregister_routine(int index);
+// IPIs and APIC timer don't arrive at IOAPIC pins, so they shouldn't (and also don't need to) be unmasked
+void irq_set_handler(uint8_t irq, void (*handler)(registers_t *, void *), void *data);
+
+void irq_install(uint8_t irq, bool is_pci, void (*handler)(registers_t *, void *), void *data);
+void irq_uninstall(uint8_t irq, bool is_pci);

@@ -47,13 +47,11 @@ static void pit_irq(registers_t *regs, void *data) {
 }
 
 static void pit_timer_install() {
-    irq_register_routine(0, pit_irq, NULL);
-    irq_register_routine(2, pit_irq, NULL);
+    irq_install(0, false, pit_irq, NULL);
 }
 
 static void pit_timer_remove() {
-    irq_unregister_routine(0);
-    irq_unregister_routine(2);
+    irq_uninstall(0, false);
 }
 
 static void set_pit_count(unsigned count) {

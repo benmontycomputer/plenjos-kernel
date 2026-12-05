@@ -144,7 +144,7 @@ int memcmp(const void *s1, const void *s2, size_t n) {
     while (n >= 8 && *(const unaligned_u64 *)p1 == *(const unaligned_u64 *)p2) {
         p1 += 8;
         p2 += 8;
-        n -= 8;
+        n  -= 8;
     }
 
     // Find the first differing byte, if there is one
@@ -228,7 +228,7 @@ void kmain(void) {
     load_smp();
 
     task_handles_t *init_handles = task_handles_new();
-    mm_t *init_mm = mm_new();
+    mm_t *init_mm                = mm_new();
 
     // Do this before start_scheduler() so init gets tid 1
     init_task = create_task("init", NULL, init_mm, init_handles);
