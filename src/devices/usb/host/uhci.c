@@ -678,13 +678,18 @@ static int uhci_host_driver_control_transfer_func(usb_device_t *dev, const uint8
                                  setup_packet, data_buffer, data_length, data_in, timeout_ms);
 }
 
+// Just to prevent console messages from interleaving
+static mutex device_connected_mutex = MUTEX_INIT;
+
 static void uhci_device_connected_callback_func(void *data) {
+    mutex_lock(&device_connected_mutex);
     struct uhci_dev_status_poll_args *args = (struct uhci_dev_status_poll_args *)data;
     const uint16_t reg_offset              = UHCI_IO_PORTSC1 + (args->port_num * 2);
 
     uint16_t port_status = uhci_read_register(args->controller, reg_offset);
     if (!(port_status & UHCI_PORTSCREG_CONN_STATUS)) {
         printf("uhci: no device connected on port %d.\n", args->port_num);
+        mutex_unlock(&device_connected_mutex);
         return;
     }
 
@@ -698,6 +703,7 @@ static void uhci_device_connected_callback_func(void *data) {
     port_status = uhci_read_register(args->controller, UHCI_IO_PORTSC1 + (args->port_num * 2));
     if (!(port_status & UHCI_PORTSCREG_CONN_STATUS)) {
         printf("uhci: error: device no longer connected on port %d.\n", args->port_num);
+        mutex_unlock(&device_connected_mutex);
         return;
     }
 
@@ -720,6 +726,7 @@ static void uhci_device_connected_callback_func(void *data) {
 
     if (!(port_status & UHCI_PORTSCREG_PORT_ENABLE) && (cnt < 100)) {
         printf("uhci: error: device reset failed on port %d\n", args->port_num);
+        mutex_unlock(&device_connected_mutex);
         return;
     }
 
@@ -730,6 +737,7 @@ static void uhci_device_connected_callback_func(void *data) {
     if (addr_res <= 0 || addr_res > 127) {
         /* TODO: print controller details for easier debugging */
         printf("ERROR: uhci_device_connected_callback_func: no more free device addresses.\n");
+        mutex_unlock(&device_connected_mutex);
         return;
     }
 
@@ -749,6 +757,7 @@ static void uhci_device_connected_callback_func(void *data) {
         printf("ERROR: uhci_device_connected_callback_func: usb_setup_device() failed.\n");
         uhci_free_dev_address(args->controller, addr_res);
     }
+    mutex_unlock(&device_connected_mutex);
 }
 
 static int uhci_td_chain_status(struct uhci_td *td) {
@@ -1028,32 +1037,33 @@ int uhci_init(uhci_controller_t *controller, pci_device_t *pci_dev) {
     controller->bus.id   = 0;
     controller->bus.data = controller;
 
-    struct uhci_dev_status_poll_args *data
-        = (struct uhci_dev_status_poll_args *)kmalloc_heap(sizeof(struct uhci_dev_status_poll_args));
-    if (!data) {
-        printf("ERROR: uhci_init failed to allocate memory for device status poll args!\n");
-        return -1;
-    }
-
     /* Register IRQ */
     uint32_t irq_no = pci_read(pci_dev->bus, pci_dev->device, pci_dev->function, PCI_REG_INTERRUPT_NO) & 0xFF;
 
     printf("uhci: registering irq %u\n", irq_no);
     irq_install(irq_no, true, uhci_irq_routine, controller);
 
-    data->controller                = controller;
-    data->desired_status_set_mask   = UHCI_PORTSCREG_CONN_STATUS_CHANGED;
-    data->desired_status_clear_mask = 0;
-    data->timeout_ms                = 100;
-    data->port_num                  = 0;  // TODO: support multiple ports
-    data->repeat_count              = 50; // Try for 5 seconds
+    for (int port = 0; port < num_ports; port++) {
+        struct uhci_dev_status_poll_args *data = kmalloc_heap(sizeof(struct uhci_dev_status_poll_args));
+        if (!data) {
+            printf("OOM: uhci_init failed to allocate memory for device status poll args!\n");
+            continue;
+        }
 
-    data->free_after_completion = true;
+        *data = (struct uhci_dev_status_poll_args) {
+            .controller                = controller,
+            .port_num                  = port,
+            .desired_status_set_mask   = UHCI_PORTSCREG_CONN_STATUS_CHANGED,
+            .desired_status_clear_mask = 0,
+            .timeout_ms                = 100,
+            .repeat_count              = 50,
+            .free_after_completion     = true,
+            .callback                  = uhci_device_connected_callback_func,
+            .callback_data             = data,
+        };
 
-    data->callback      = uhci_device_connected_callback_func;
-    data->callback_data = data;
-
-    set_timeout(100, uhci_dev_status_poll_callback, data);
+        set_timeout(100, uhci_dev_status_poll_callback, data);
+    }
     return 0;
 }
 

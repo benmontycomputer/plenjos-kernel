@@ -131,6 +131,11 @@ int usbhid_bind_driver(usb_interface_t *iface) {
         usbkbd_driver_init(iface);
         break;
     }
+    case USBMOUSE: {
+        kout(KERNEL_INFO, " - loading usbmouse driver...\n");
+        usbmouse_driver_init(iface);
+        break;
+    }
     default: {
         kout(KERNEL_INFO, " - NO DRIVER!\n");
     }

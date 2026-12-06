@@ -7,8 +7,6 @@
 # include "lib/stdio.h"
 # include "timer/timer.h"
 
-// static const uint8_t usbkbd_getreport_packet[8] = { 0xA1, 0x01, 0x00, 0x01, 0x00, 0x00, 0x08, 0x00 };
-
 static const enum key_codes usbkbd_boot_modcodes[8]
     = { KEY_LEFT_CTRL,  KEY_LEFT_SHIFT,  KEY_LEFT_ALT,  KEY_LEFT_META,
         KEY_RIGHT_CTRL, KEY_RIGHT_SHIFT, KEY_RIGHT_ALT, KEY_RIGHT_META };
@@ -151,7 +149,6 @@ static void usbkbd_report(void *data, const uint8_t *buf, size_t len, int result
     }
 
     memcpy(prev, buf, 8);
-    // set_timeout(10, usbkbd_poll_timeout_func, iface);
 }
 
 int usbkbd_driver_init(usb_interface_t *iface) {
@@ -185,7 +182,6 @@ int usbkbd_driver_init(usb_interface_t *iface) {
         return res;
     }
 
-    // set_timeout(10, usbkbd_poll_timeout_func, iface);
     usb_interrupt_start(&iface->endpoints[iface_driver_data->int_endpoint_no], 8, usbkbd_report, iface);
     return 0;
 }

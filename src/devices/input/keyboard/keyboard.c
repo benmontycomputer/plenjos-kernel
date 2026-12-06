@@ -8,7 +8,6 @@
 #include "lib/stdio.h"
 #include "lib/string.h"
 
-#include <stdbool.h>
 #include <stdint.h>
 
 static fixed_size_allocator_t _kbd_fsa = FSA_DEFAULT(sizeof(kbd_buffer_state_t));

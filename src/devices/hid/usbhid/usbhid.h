@@ -6,13 +6,11 @@
 
 # include "devices/usb/usb.h"
 
-# include <stdbool.h>
-# include <stddef.h>
 # include <stdint.h>
 
 typedef enum {
     USBKBD,
-    USBMOUSE
+    USBMOUSE,
 } usbhid_device_type_t;
 
 struct usbhid_interface_driver_data {
@@ -29,6 +27,8 @@ struct usbhid_interface_driver_data {
 int usbhid_bind_driver(usb_interface_t *iface);
 int usbhid_set_protocol(usb_interface_t *iface, bool use_report);
 int usbhid_set_idle(usb_interface_t *iface, uint8_t duration_4ms);
+
 int usbkbd_driver_init(usb_interface_t *iface);
+int usbmouse_driver_init(usb_interface_t *iface);
 
 #endif // __KERNEL_SUPPORT_DEV_USB_DEVICE_HID

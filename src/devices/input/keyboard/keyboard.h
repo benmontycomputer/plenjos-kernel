@@ -2,10 +2,6 @@
 
 #include "devices/manager.h"
 #include "plenjos/dev/kbd.h"
-#include "vfs/vfs.h"
-
-#include <stdbool.h>
-#include <stdint.h>
 
 typedef struct {
     int head;
