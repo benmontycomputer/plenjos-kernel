@@ -6,9 +6,17 @@
                 "${workspaceFolder}/include",
                 "${workspaceFolder}/src"
             ],
+            "defines": [
+                "LIMINE_API_REVISION=3"
+            ],
+            "compilerPath": "${workspaceFolder}/../toolchain/built/bin/x86_64-elf-gcc",
+            "compilerArgs": [
+                "-ffreestanding",
+                "-mno-red-zone",
+                "-mcmodel=kernel"
+            ],
             "cStandard": "gnu23",
-            "cppStandard": "c++14",
-            "intelliSenseMode": "macos-gcc-x64"
+            "intelliSenseMode": "linux-gcc-x64"
         }
     ],
     "version": 4
