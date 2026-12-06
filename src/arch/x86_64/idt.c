@@ -159,6 +159,7 @@ __attribute__((noreturn)) void exception_handler(registers_t *regs) {
         kout_panic(msg_level, "RSP: %p\n", regs->iret_rsp);
         kout_panic(msg_level, "RIP: %p\n", regs->iret_rip);
         kout_panic(msg_level, "Error Code: %p\n", regs->err_code);
+        kout_panic(msg_level, "Vector: %p\n", regs->int_no);
 
         dump_machine_check_msrs();
     } else {

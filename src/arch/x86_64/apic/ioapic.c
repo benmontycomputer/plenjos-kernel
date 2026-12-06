@@ -111,6 +111,8 @@ void enable_ioapic() {
         p += record->length;
     }
 
-    outb(0x22, 0x70); // select the IOAPIC indirect register
-    outb(0x23, 0x01); // sets the IOAPIC indirect register to 1
+    if (madt_header_global->flags & 1 /* PCAT_COMPAT */) {
+        outb(0x22, 0x70); // select the IOAPIC indirect register
+        outb(0x23, 0x01); // sets the IOAPIC indirect register to 1
+    }
 }

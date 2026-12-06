@@ -30,7 +30,7 @@ void init_x86_64() {
     kout(KERNEL_INFO, "ioapic enabled.\n");
 
     ioapic_mask_all();
-
+    PIC_remap(0x40, 0x48); // Map to bases that no handlers use
     asm volatile("sti");
 
     are_interrupts_enabled() ? kout(KERNEL_INFO, "Interrupts confirmed enabled.\n")
@@ -44,9 +44,6 @@ void init_x86_64() {
     apic_start_timer();
 
     kout(KERNEL_INFO, "Started BSP APIC timer.\n");
-
-    PIC_remap(PIC1, PIC2);
-    pic_disable();
 
     irq_set_handler(IPI_TLB_SHOOTDOWN_IRQ, &ipi_tlb_shootdown_routine, NULL);
     irq_set_handler(IPI_TLB_FLUSH_IRQ, &ipi_tlb_flush_routine, NULL);
