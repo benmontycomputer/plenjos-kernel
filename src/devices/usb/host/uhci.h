@@ -11,6 +11,7 @@
 #pragma once
 
 #include "devices/manager.h"
+#include "lib/sync.h"
 
 #ifdef __KERNEL_SUPPORT_DEV_USB_HOST_UHCI
 
@@ -172,15 +173,15 @@ struct uhci_qh {
     uint64_t data_first_td;
 } __attribute__((aligned(16))) __attribute__((packed));
 
-# define UHCI_TD_BITSTUFF_ERR 1 << 17
-# define UHCI_TD_CRCTO_ERR    1 << 18
-# define UHCI_TD_NAK_ERR      1 << 19
-# define UHCI_TD_BABBLE_ERR   1 << 20
-# define UHCI_TD_BUF_ERR      1 << 21
-# define UHCI_TD_STALLED      1 << 22
-# define UHCI_TD_ACTIVE       1 << 23
-# define UHCI_TD_IOC          1 << 24
-# define UHCI_TD_SPD          1 << 29
+# define UHCI_TD_BITSTUFF_ERR (1 << 17)
+# define UHCI_TD_CRCTO_ERR    (1 << 18)
+# define UHCI_TD_NAK_ERR      (1 << 19)
+# define UHCI_TD_BABBLE_ERR   (1 << 20)
+# define UHCI_TD_BUF_ERR      (1 << 21)
+# define UHCI_TD_STALLED      (1 << 22)
+# define UHCI_TD_ACTIVE       (1 << 23)
+# define UHCI_TD_IOC          (1 << 24)
+# define UHCI_TD_SPD          (1 << 29)
 
 # define UHCI_TD_ERR_MASK                                                                               \
      (UHCI_TD_BITSTUFF_ERR | UHCI_TD_CRCTO_ERR | UHCI_TD_NAK_ERR | UHCI_TD_BABBLE_ERR | UHCI_TD_BUF_ERR \
@@ -235,6 +236,13 @@ struct uhci_td {
     uint64_t padding;
 } __attribute__((packed));
 
+struct uhci_pending {
+    struct uhci_td *first_td;
+    completion_t done;
+    struct uhci_pending *next;
+    int result;
+};
+
 struct uhci_controller {
     pci_device_t *pci_dev;
     uint16_t io_base; /* I/O base address from PCI BAR */
@@ -247,6 +255,8 @@ struct uhci_controller {
     mutex dev_addresses_lock;
 
     mutex qh_lock;
+
+    struct uhci_pending *pending_transfers; /* Protected by qh_lock as well */
 
     /* These must be 16-byte aligned */
     struct uhci_qh qh_1ms __attribute__((aligned(16)));
@@ -262,13 +272,5 @@ typedef struct uhci_controller uhci_controller_t;
 typedef uhci_controller_t uhci_host_driver_data_t;
 
 int uhci_init(uhci_controller_t *controller, pci_device_t *pci_dev);
-
-int uhci_insert_qh(uhci_controller_t *controller, struct uhci_qh *qh);
-
-void *uhci_alloc_td(void);
-void *uhci_alloc_qh(void);
-
-void uhci_free_td(void *td);
-void uhci_free_qh(void *qh);
 
 #endif // __KERNEL_SUPPORT_DEV_USB_HOST_UHCI
