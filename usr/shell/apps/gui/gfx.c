@@ -86,6 +86,14 @@ void gfx_fill_rect(rect_t r, uint32_t color) {
     }
 }
 
+void gfx_pixel(int x, int y, uint32_t color) {
+    if (x < clip.x || y < clip.y || x >= clip.x + clip.w || y >= clip.y + clip.h) {
+        return;
+    }
+
+    back[(size_t)y * fb_width + x] = color;
+}
+
 static void gfx_char(int x, int y, unsigned char c, uint32_t color) {
     const uint8_t *glyph = _binary_ter_v16b_psf_start + PSF1_HEADER_LEN + (size_t)c * GFX_FONT_H;
     rect_t area          = rect_intersect((rect_t) { x, y, GFX_FONT_W, GFX_FONT_H }, clip);

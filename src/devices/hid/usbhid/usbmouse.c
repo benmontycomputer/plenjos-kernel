@@ -31,8 +31,12 @@ static void usbmouse_report(void *data, const uint8_t *buf, size_t len, int resu
 
     (void)iface_driver_data;
 
-    // kbd_buffer_state_t *buffer_state = (kbd_buffer_state_t *)iface_driver_data->endpoint->func_args;
+    mouse_buffer_state_t *buffer_state = iface_driver_data->endpoint->func_args;
     // printf("mouse %.2x %d %d\n", buf[0], buf[1], buf[2]);
+
+    mouse_buffer_push(
+        buffer_state,
+        (mouse_event_t) { .buttons = buf[0], .dx = (int)(signed char)buf[1], .dy = (int)(signed char)buf[2] });
 }
 
 int usbmouse_driver_init(usb_interface_t *iface) {
@@ -58,13 +62,13 @@ int usbmouse_driver_init(usb_interface_t *iface) {
     struct usbhid_interface_driver_data *iface_driver_data
         = (struct usbhid_interface_driver_data *)iface->iface_driver_data;
 
-    /* kbd_buffer_state_t *buffer_state = NULL;
-    res                              = kbd_register(&buffer_state, &iface_driver_data->endpoint);
+    mouse_buffer_state_t *buffer_state = NULL;
+    res                                = mouse_register(&buffer_state, &iface_driver_data->endpoint);
 
     if (res < 0) {
-        kout(KERNEL_SEVERE_EXTERNAL_FAULT, "usbmouse_driver_init(): kbd_register() failed (errno %d)\n", res);
+        kout(KERNEL_SEVERE_EXTERNAL_FAULT, "usbmouse_driver_init(): mouse_register() failed (errno %d)\n", res);
         return res;
-    } */
+    }
 
     usb_interrupt_start(&iface->endpoints[iface_driver_data->int_endpoint_no], 3, usbmouse_report, iface);
     return 0;

@@ -17,7 +17,7 @@ static fixed_size_allocator_t _kbd_fsa = FSA_DEFAULT(sizeof(kbd_buffer_state_t))
 mutex keyboards_lock                         = MUTEX_INIT;
 kbd_buffer_state_t *keyboards[MAX_KEYBOARDS] = { NULL };
 
-ssize_t kbd_read(vfs_handle_t *handle, void *buf, size_t len);
+static ssize_t kbd_read(vfs_handle_t *handle, void *buf, size_t len);
 
 endpoint_driver_t _keyboard_endpoint_driver = {
     .flags = 0,
@@ -66,7 +66,7 @@ int kbd_buffer_pop(kbd_buffer_state_t *kbd_buffer_state, kbd_event_t *data) {
     return 0;
 }
 
-ssize_t kbd_read(vfs_handle_t *handle, void *buf, size_t len) {
+static ssize_t kbd_read(vfs_handle_t *handle, void *buf, size_t len) {
     if (len % sizeof(kbd_event_t)) {
         kout(KERNEL_WARN, "kbd_read(): len must be a perfect multiple of sizeof(kbd_event_t)!");
         return -EINVAL;
