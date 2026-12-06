@@ -181,6 +181,7 @@ struct uhci_qh {
 # define UHCI_TD_STALLED      (1 << 22)
 # define UHCI_TD_ACTIVE       (1 << 23)
 # define UHCI_TD_IOC          (1 << 24)
+# define UHCI_TD_LS           (1 << 26)
 # define UHCI_TD_SPD          (1 << 29)
 
 # define UHCI_TD_ERR_MASK                                                                               \
@@ -236,11 +237,23 @@ struct uhci_td {
     uint64_t padding;
 } __attribute__((packed));
 
+struct uhci_irq_data {
+    usb_irq_done_t real_callback;
+    const uint8_t *buf;
+    size_t len;
+    usb_endpoint_t *endpoint;
+    void *data;
+};
+
 struct uhci_pending {
     struct uhci_td *first_td;
     completion_t done;
     struct uhci_pending *next;
     int result;
+
+    void (*callback)(struct uhci_pending *p); // NULL for one-shot
+    void *arg;
+    struct uhci_qh *qh;
 };
 
 struct uhci_controller {

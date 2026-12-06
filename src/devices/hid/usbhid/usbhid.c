@@ -49,6 +49,20 @@ int usbhid_set_protocol(usb_interface_t *iface, bool use_report) {
     return 0;
 }
 
+int usbhid_set_idle(usb_interface_t *iface, uint8_t duration_4ms) {
+    /* Requires a sub-4G physical address */
+    static uint8_t pkt[8];
+    pkt[0] = 0x21;
+    pkt[1] = 0x0A;
+    pkt[2] = 0;
+    pkt[3] = duration_4ms; /* wValue: low byte = report ID, high byte = duration */
+    pkt[4] = iface->i_num;
+    pkt[5] = 0;
+    pkt[6] = 0;
+    pkt[7] = 0;
+    return usb_control_transfer(iface->device, pkt, NULL, 0, false, 0);
+}
+
 int usbhid_bind_driver(usb_interface_t *iface) {
 # ifdef _KERNEL_ALWAYS_CHECK_DEVICE_TYPE
     if (iface->i_class != USB_IFACE_CLASS_HID) {
@@ -71,6 +85,21 @@ int usbhid_bind_driver(usb_interface_t *iface) {
     iface->iface_driver = &usbhid_iface_driver;
 
     struct usbhid_interface_driver_data *driver_data = (struct usbhid_interface_driver_data *)iface->iface_driver_data;
+    *driver_data                                     = (struct usbhid_interface_driver_data) { 0 };
+
+    bool found = false;
+    for (int e = 0; e < iface->num_endpoints; e++) {
+        usb_endpoint_t *ep = &iface->endpoints[e];
+        if ((ep->address & 0x80) && (ep->attributes & USB_ENDPOINT_ATTR_MASK_TYPE) == USB_ENDPOINT_ATTR_INT) {
+            driver_data->int_endpoint_no = e;
+            found                        = true;
+        }
+    }
+
+    if (!found) {
+        kout(KERNEL_SEVERE_EXTERNAL_FAULT, "usbhid_bind_driver(): couldn't find interrupt endpoint!\n");
+        return -EIO;
+    }
 
     switch (iface->i_protocol) {
     case 0x01: {

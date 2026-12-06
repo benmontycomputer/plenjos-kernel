@@ -13,6 +13,8 @@
 # include "timer/pit.h"
 # include "timer/timer.h"
 
+# define UHCI_CALLBACK_DEAD ((void (*)(struct uhci_pending *))1ULL)
+
 # define UHCI_TD_HEADER(pid, dev_addr, ep_num, data_toggle, max_len)                                           \
      (((pid) & 0xFF) | (((dev_addr) & 0x7F) << 8) | (((ep_num) & 0x0F) << 15) | (((data_toggle) & 0x01) << 19) \
       | (((max_len - 1) & 0x7FF) << 21))
@@ -134,11 +136,71 @@ static int uhci_insert_qh_and_wait_td(uhci_controller_t *controller, struct uhci
     return transfer.result;
 }
 
+static struct uhci_pending *uhci_insert_periodic_qh(uhci_controller_t *controller, struct uhci_qh *qh,
+                                                    struct uhci_td *td, void (*callback)(struct uhci_pending *p),
+                                                    void *callback_data, uint8_t interval) {
+    struct uhci_pending *transfer = kmalloc_heap(sizeof(struct uhci_pending));
+    if (!transfer) {
+        kout(KERNEL_WARN, "OOM: uhci_insert_periodic_qh(): kmalloc_heap() for transfer failed\n");
+        return NULL;
+    }
+    *transfer = (struct uhci_pending) {
+        .done     = COMPLETION_INIT,
+        .first_td = td,
+        .next     = NULL,
+        .callback = callback,
+        .arg      = callback_data,
+        .qh       = qh,
+    };
+
+    /* Don't need to lock QH from the UHCI controller; only protect from other kernel processes */
+    bool _i = irq_save();
+    mutex_lock(&controller->qh_lock);
+
+    struct uhci_pending **slot = &controller->pending_transfers;
+    while (*slot) {
+        slot = &(*slot)->next;
+    }
+    *slot = transfer;
+
+    struct uhci_frame_list_entry entry = {
+        .enable   = 0,
+        .ptr      = get_physaddr32((uint64_t)qh, kernel_mm) >> 4,
+        .type     = UHCI_FRAME_LIST_ENTRY_TYPE_QH,
+        .reserved = 0,
+    };
+
+    if (interval < 2) {
+        qh->horiz_link_ptr                = controller->qh_1ms.horiz_link_ptr;
+        controller->qh_1ms.horiz_link_ptr = entry;
+    } else if (interval < 4) {
+        qh->horiz_link_ptr                = controller->qh_2ms.horiz_link_ptr;
+        controller->qh_2ms.horiz_link_ptr = entry;
+    } else if (interval < 8) {
+        qh->horiz_link_ptr                = controller->qh_4ms.horiz_link_ptr;
+        controller->qh_4ms.horiz_link_ptr = entry;
+    } else if (interval < 16) {
+        qh->horiz_link_ptr                = controller->qh_8ms.horiz_link_ptr;
+        controller->qh_8ms.horiz_link_ptr = entry;
+    } else if (interval < 32) {
+        qh->horiz_link_ptr                 = controller->qh_16ms.horiz_link_ptr;
+        controller->qh_16ms.horiz_link_ptr = entry;
+    } else {
+        qh->horiz_link_ptr                 = controller->qh_32ms.horiz_link_ptr;
+        controller->qh_32ms.horiz_link_ptr = entry;
+    }
+
+    mutex_unlock(&controller->qh_lock);
+    irq_restore(_i);
+
+    return transfer;
+}
+
 /* All TDs in the chain *should* be done before this function. If not, the driver shouldn't break, but uhci_wait_td()
  * might cause this function to take a decent amount of time as it has to wait for the timeout for each incomplete TD.
  * This function does NOT free the QH or TDs.
  */
-static int uhci_remove_qh(uhci_controller_t *controller, struct uhci_qh *qh) {
+static void uhci_remove_qh(uhci_controller_t *controller, struct uhci_qh *qh) {
     /* Protect QH from other kernel processes */
     int ints = are_interrupts_enabled();
     if (ints) {
@@ -154,7 +216,7 @@ static int uhci_remove_qh(uhci_controller_t *controller, struct uhci_qh *qh) {
     }
 
     uint32_t qh_phys                            = get_physaddr32((uint64_t)qh, kernel_mm);
-    volatile struct uhci_frame_list_entry *link = &controller->qh_1ms.horiz_link_ptr;
+    volatile struct uhci_frame_list_entry *link = &controller->qh_32ms.horiz_link_ptr;
     while (!link->enable) {
         if (((uint32_t)link->ptr << 4) == qh_phys) {
             *link = qh->horiz_link_ptr; /* splice it out */
@@ -168,8 +230,6 @@ static int uhci_remove_qh(uhci_controller_t *controller, struct uhci_qh *qh) {
         asm volatile("sti");
     }
     kthread_sleep_ms(2);
-
-    return 0;
 }
 
 static int uhci_next_dev_address(uhci_controller_t *controller) {
@@ -225,9 +285,16 @@ static void uhci_free_dev_address(uhci_controller_t *controller, uint8_t addr) {
 }
 
 static int uhci_control_transfer(uhci_controller_t *controller, uint8_t device_address, uint8_t ep0_max_packet,
-                                 const uint8_t *setup_data /* 8 bytes; physaddr must be sub-4G */, uint8_t *data_buffer,
-                                 size_t data_length, bool data_in, uint32_t timeout_ms) {
+                                 bool low_speed, const uint8_t *setup_data /* 8 bytes; physaddr must be sub-4G */,
+                                 uint8_t *data_buffer, size_t data_length, bool data_in, uint32_t timeout_ms) {
     int res = 0;
+
+    if (low_speed && ep0_max_packet > 8) {
+        kout(KERNEL_WARN,
+             "uhci_control_transfer(): capping ep0_max_packet to 8 (old val %u) because this is a low-speed device\n",
+             ep0_max_packet);
+        ep0_max_packet = 8;
+    }
 
     if (timeout_ms == 0) timeout_ms = UHCI_DEFAULT_CONTROL_TIMEOUT;
 
@@ -254,7 +321,7 @@ static int uhci_control_transfer(uhci_controller_t *controller, uint8_t device_a
 
     setup_td->next_td.terminate = 1;
     setup_td->packet_header     = UHCI_TD_HEADER(UHCI_TD_PID_SETUP, device_address, 0, 0, 8);
-    setup_td->status            = UHCI_TD_ACTIVE | (3u << 27);
+    setup_td->status            = UHCI_TD_ACTIVE | (3u << 27) | (low_speed ? UHCI_TD_LS : 0);
     setup_td->buffer_pointer    = get_physaddr32((physptr_t)setup_data, kernel_mm);
     if (setup_td->buffer_pointer == 0) {
         printf("uhci: ERROR: setup_data physaddr is NULL or above 4GB limit for UHCI.\n");
@@ -296,7 +363,7 @@ static int uhci_control_transfer(uhci_controller_t *controller, uint8_t device_a
             td_next->next_td.terminate = 1;
             td_next->packet_header
                 = UHCI_TD_HEADER(data_in ? UHCI_TD_PID_IN : UHCI_TD_PID_OUT, device_address, 0, toggle, pkt_len);
-            td_next->status = UHCI_TD_ACTIVE | UHCI_TD_SPD | (3u << 27);
+            td_next->status = UHCI_TD_ACTIVE | UHCI_TD_SPD | (3u << 27) | (low_speed ? UHCI_TD_LS : 0);
 
             td_next->buffer_pointer = get_physaddr32((uint64_t)data_buffer + off, kernel_mm);
             if (td_next->buffer_pointer == 0) {
@@ -325,7 +392,7 @@ static int uhci_control_transfer(uhci_controller_t *controller, uint8_t device_a
 
     status_td->next_td.terminate = 1;
     status_td->packet_header     = UHCI_TD_HEADER(data_in ? UHCI_TD_PID_OUT : UHCI_TD_PID_IN, device_address, 0, 1, 0);
-    status_td->status            = UHCI_TD_ACTIVE | UHCI_TD_IOC | (3u << 27);
+    status_td->status            = UHCI_TD_ACTIVE | UHCI_TD_IOC | (3u << 27) | (low_speed ? UHCI_TD_LS : 0);
     status_td->buffer_pointer    = 0U;
 
     /* Add into QH schedule */
@@ -402,7 +469,7 @@ static int uhci_bulk_transfer(usb_endpoint_t *endpoint, uint8_t *buffer, size_t 
         td_next->next_td.terminate = 1;
         td_next->packet_header
             = UHCI_TD_HEADER(data_in ? UHCI_TD_PID_IN : UHCI_TD_PID_OUT, dev_addr, ep_no, toggle, packet_len);
-        td_next->status = UHCI_TD_ACTIVE | UHCI_TD_SPD | (3u << 27);
+        td_next->status = UHCI_TD_ACTIVE | UHCI_TD_SPD | (3u << 27) | (dev->low_speed ? UHCI_TD_LS : 0);
 
         td_next->buffer_pointer = get_physaddr32((uint64_t)buffer + offs, kernel_mm);
         if (td_next->buffer_pointer == 0) {
@@ -439,6 +506,124 @@ cleanup:
     uhci_free_qh(qh);
 
     return res;
+}
+
+static void uhci_interrupt_callback(struct uhci_pending *p) {
+    struct uhci_irq_data *data = (struct uhci_irq_data *)p->arg;
+
+    data->real_callback(data->data, data->buf, data->len, p->result);
+}
+
+static usb_irq_transfer_t *uhci_interrupt_start(usb_endpoint_t *endpoint, size_t len, usb_irq_done_t done, void *data) {
+    struct uhci_qh *qh = uhci_alloc_qh();
+    if (!qh) {
+        printf("uhci: ERROR: failed to allocate QH for interrupt transfer.\n");
+        return NULL;
+    }
+
+    struct uhci_td *td = uhci_alloc_td();
+    if (!td) {
+        printf("uhci: ERROR: failed to allocate TD for interrupt transfer.\n");
+        uhci_free_qh(qh);
+        return NULL;
+    }
+
+    void *buf = kmalloc_heap(len);
+    if (!buf) {
+        printf("uhci: ERROR: failed to allocate buf for interrupt transfer.\n");
+        uhci_free_qh(qh);
+        uhci_free_td(td);
+        return NULL;
+    }
+
+    usb_device_t *dev = endpoint->interface->device;
+    uint8_t dev_addr  = dev->address;
+
+    qh->data_first_td = (uint64_t)td;
+
+    td->next_td.terminate = 1;
+    td->packet_header     = UHCI_TD_HEADER(UHCI_TD_PID_IN, dev_addr, endpoint->address & 0x7F, 0, len);
+    td->status            = UHCI_TD_ACTIVE | UHCI_TD_IOC | UHCI_TD_SPD | (3u << 27) | (dev->low_speed ? UHCI_TD_LS : 0);
+    td->buffer_pointer    = get_physaddr32((physptr_t)buf, kernel_mm);
+    if (td->buffer_pointer == 0) {
+        printf("uhci: ERROR: buf physaddr is NULL or above 4GB limit for UHCI.\n");
+        uhci_free_td(td);
+        uhci_free_qh(qh);
+        kfree_heap(buf);
+        return NULL;
+    }
+
+    qh->horiz_link_ptr.enable = 1;
+
+    qh->element_link_ptr.enable = 0;
+    qh->element_link_ptr.type   = UHCI_FRAME_LIST_ENTRY_TYPE_TD;
+    qh->element_link_ptr.ptr    = (get_physaddr32((uint64_t)td, kernel_mm)) >> 4;
+
+    struct uhci_irq_data *arg = kmalloc_heap(sizeof(struct uhci_irq_data));
+    if (!arg) {
+        printf("uhci: ERROR: failed to allocate arg.\n");
+        uhci_free_td(td);
+        uhci_free_qh(qh);
+        kfree_heap(buf);
+        return NULL;
+    }
+
+    *arg = (struct uhci_irq_data) {
+        .buf           = buf,
+        .len           = len,
+        .endpoint      = endpoint,
+        .real_callback = done,
+        .data          = data,
+    };
+
+    /* Add into QH schedule */
+    struct uhci_pending *p
+        = uhci_insert_periodic_qh((uhci_host_driver_data_t *)endpoint->interface->device->host_driver_data, qh, td,
+                                  uhci_interrupt_callback, arg, endpoint->interval);
+
+    if (!p) {
+        printf("uhci: ERROR: uhci_insert_periodic_qh() failed.\n");
+        uhci_free_td(td);
+        uhci_free_qh(qh);
+        kfree_heap(buf);
+        kfree_heap(arg);
+        return NULL;
+    }
+    return (usb_irq_transfer_t *)p;
+}
+
+static void uhci_interrupt_stop(usb_irq_transfer_t *transfer) {
+    struct uhci_pending *p     = (struct uhci_pending *)transfer;
+    struct uhci_irq_data *data = p->arg;
+
+    uhci_controller_t *controller = (uhci_host_driver_data_t *)data->endpoint->interface->device->host_driver_data;
+
+    bool _i = irq_save();
+    mutex_lock(&controller->qh_lock);
+
+    struct uhci_pending **slot = &controller->pending_transfers;
+    while (*slot && *slot != p) {
+        slot = &(*slot)->next;
+    }
+
+    if (!*slot) {
+        panic("uhci_interrupt_stop(): not found!\n");
+    }
+
+    *slot = p->next;
+
+    mutex_unlock(&controller->qh_lock);
+    irq_restore(_i);
+
+    uhci_remove_qh((uhci_host_driver_data_t *)data->endpoint->interface->device->host_driver_data, p->qh);
+    uhci_free_td_chain(p->first_td);
+    uhci_free_qh(p->qh);
+
+    data->endpoint->irq = NULL;
+
+    kfree_heap(data->buf);
+    kfree_heap(data);
+    kfree_heap(p);
 }
 
 struct uhci_dev_status_poll_args {
@@ -489,8 +674,8 @@ static struct usb_host_driver uhci_host_driver = { 0 };
 static int uhci_host_driver_control_transfer_func(usb_device_t *dev, const uint8_t *setup_packet, uint8_t *data_buffer,
                                                   size_t data_length, bool data_in, uint32_t timeout_ms) {
     return uhci_control_transfer((uhci_host_driver_data_t *)dev->host_driver_data, dev->address,
-                                 data_in ? dev->ep0_in.max_packet_size : dev->ep0_out.max_packet_size, setup_packet,
-                                 data_buffer, data_length, data_in, timeout_ms);
+                                 data_in ? dev->ep0_in.max_packet_size : dev->ep0_out.max_packet_size, dev->low_speed,
+                                 setup_packet, data_buffer, data_length, data_in, timeout_ms);
 }
 
 static void uhci_device_connected_callback_func(void *data) {
@@ -549,11 +734,15 @@ static void uhci_device_connected_callback_func(void *data) {
     }
 
     if (!uhci_host_driver_populated) {
-        uhci_host_driver = usb_populate_host_driver(uhci_host_driver_control_transfer_func, uhci_bulk_transfer);
+        uhci_host_driver = usb_populate_host_driver(uhci_host_driver_control_transfer_func, uhci_bulk_transfer,
+                                                    uhci_interrupt_start, uhci_interrupt_stop);
         uhci_host_driver_populated = true;
     }
 
-    usb_device_t *dev = usb_setup_device(NULL, &args->controller->bus, (uint8_t)addr_res, args->port_num,
+    uint16_t portsc = uhci_read_register(args->controller, UHCI_IO_PORTSC1 + (args->port_num * 2));
+    bool low_speed  = portsc & (1 << 8);
+
+    usb_device_t *dev = usb_setup_device(NULL, &args->controller->bus, (uint8_t)addr_res, args->port_num, low_speed,
                                          &uhci_host_driver, (uhci_host_driver_data_t *)args->controller);
 
     if (!dev) {
@@ -594,12 +783,39 @@ static void uhci_irq_routine(registers_t *regs, void *data) {
     while (*slot) {
         struct uhci_pending *p = *slot;
         int status             = uhci_td_chain_status(p->first_td);
-        if (status) {
-            p->result = status < 0 ? status : 0;
-            *slot     = p->next;
-            complete(&p->done);
-        } else {
+        if (!status) {
             slot = &p->next;
+            continue;
+        }
+
+        p->result = status < 0 ? status : 0;
+        if (p->callback) {
+            // Periodic
+            void (*callback)(struct uhci_pending *p) = p->callback;
+
+            if (callback != UHCI_CALLBACK_DEAD) {
+                if (status > 0) {
+                    // Rearm
+                    bool toggle = p->first_td->packet_header & (1 << 19);
+                    toggle ? (p->first_td->packet_header &= ~(1 << 19)) : (p->first_td->packet_header |= (1 << 19));
+                    p->first_td->status
+                        = UHCI_TD_ACTIVE | UHCI_TD_IOC | UHCI_TD_SPD | (3u << 27)
+                          | (((struct uhci_irq_data *)p->arg)->endpoint->interface->device->low_speed ? UHCI_TD_LS : 0);
+                    p->qh->element_link_ptr.ptr    = (get_physaddr32((uint64_t)p->first_td, kernel_mm)) >> 4;
+                    p->qh->element_link_ptr.enable = 0;
+                    p->qh->element_link_ptr.type   = UHCI_FRAME_LIST_ENTRY_TYPE_TD;
+                } else {
+                    // Stalled; owner removes it
+                    p->callback = UHCI_CALLBACK_DEAD;
+                }
+                callback(p);
+            }
+
+            slot = &p->next;
+        } else {
+            // One-shot
+            *slot = p->next;
+            complete(&p->done);
         }
     }
 

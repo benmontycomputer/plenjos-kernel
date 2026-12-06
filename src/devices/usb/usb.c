@@ -110,29 +110,20 @@ int usb_bulk_transfer(usb_endpoint_t *ep, uint8_t *buffer, size_t length, uint32
     }
 }
 
-int usb_interrupt_transfer(usb_endpoint_t *ep, uint8_t *buffer, size_t length, uint32_t timeout_ms) {
-    if (!ep) {
-        printf("ERROR: usb_interrupt_transfer: ep is NULL!\n");
-        return -EINVAL;
-    } else if ((ep->attributes & USB_ENDPOINT_ATTR_MASK_TYPE) != USB_ENDPOINT_ATTR_INT) {
-        printf("ERROR: usb_interrupt_transfer called on a non-interrupt-transfer endpoint!\n");
-        return -EINVAL;
-    } else if (!ep->interface) {
-        kout(KERNEL_PANIC, "ERROR: KERNEL FAULT: usb_interrupt_transfer: ep->interface is NULL!\n");
-        return -EIO;
-    } else if (!ep->interface->device) {
-        kout(KERNEL_PANIC, "ERROR: KERNEL FAULT: usb_interrupt_transfer: ep->interface->device is NULL!\n");
-        return -EIO;
-    } else if (!ep->interface->device->host_driver) {
-        kout(KERNEL_PANIC,
-             "ERROR: KERNEL FAULT: usb_interrupt_transfer: ep->interface->device->host_driver is NULL!\n");
-        return -EIO;
-    } else if (!ep->interface->device->host_driver->interrupt_transfer_func) {
-        printf("ERROR: usb_interrupt_transfer called but the host driver doesn't support it!\n");
-        return -EIO;
-    } else {
-        return ep->interface->device->host_driver->interrupt_transfer_func(ep, buffer, length, timeout_ms);
+int usb_interrupt_start(usb_endpoint_t *ep, size_t len, usb_irq_done_t done, void *data) {
+    if (!ep || len == 0 || !done) {
+        panic("usb_interrupt_start(): invalid args!\n");
     }
+
+    ep->irq = ep->interface->device->host_driver->interrupt_start_func(ep, len, done, data);
+    return ep->irq ? 0 : -EIO;
+}
+
+void usb_interrupt_stop(usb_endpoint_t *ep) {
+    if (!ep) {
+        panic("usb_interrupt_stop(): ep is NULL!\n");
+    }
+    if (ep->irq) ep->interface->device->host_driver->interrupt_stop_func(ep->irq);
 }
 
 int usb_iso_transfer(usb_endpoint_t *ep, uint8_t *buffer, size_t length, uint32_t timeout_ms) {
@@ -160,8 +151,15 @@ int usb_iso_transfer(usb_endpoint_t *ep, uint8_t *buffer, size_t length, uint32_
 }
 
 struct usb_host_driver usb_populate_host_driver(usb_host_driver_control_transfer_func_t ctrl_transfer,
-                                                usb_host_driver_bulk_transfer_func_t bulk_transfer) {
-    return (struct usb_host_driver) { .control_transfer_func = ctrl_transfer, .bulk_transfer_func = bulk_transfer };
+                                                usb_host_driver_bulk_transfer_func_t bulk_transfer,
+                                                usb_host_driver_interrupt_start_func_t interrupt_start,
+                                                usb_host_driver_interrupt_stop_func_t interrupt_stop) {
+    return (struct usb_host_driver) {
+        .control_transfer_func = ctrl_transfer,
+        .bulk_transfer_func    = bulk_transfer,
+        .interrupt_start_func  = interrupt_start,
+        .interrupt_stop_func   = interrupt_stop,
+    };
 }
 
 static usb_endpoint_t usb_generate_endpoint(uint8_t addr, bool in, usb_endpoint_attr_t attrs,
@@ -182,15 +180,16 @@ static usb_endpoint_t usb_generate_endpoint(uint8_t addr, bool in, usb_endpoint_
 }
 
 usb_device_t *usb_setup_device(usb_device_t *parent, struct usb_bus *bus, uint8_t new_address, uint8_t port,
-                               struct usb_host_driver *host_driver, void *host_driver_data) {
+                               bool low_speed, struct usb_host_driver *host_driver, void *host_driver_data) {
     /* This function assumes the given port is populated */
     usb_device_t *dev = kmalloc_heap(sizeof(usb_device_t));
     memset(dev, 0, sizeof(usb_device_t));
 
-    dev->address = 0; /* The real address will be set later */
-    dev->bus     = bus;
-    dev->port    = port;
-    dev->parent  = parent;
+    dev->address   = 0; /* The real address will be set later */
+    dev->bus       = bus;
+    dev->port      = port;
+    dev->low_speed = low_speed;
+    dev->parent    = parent;
 
     dev->ep0_out = usb_generate_endpoint(0, false, USB_ENDPOINT_ATTR_CONTROL, NULL, 8);
     dev->ep0_in  = usb_generate_endpoint(0, true, USB_ENDPOINT_ATTR_CONTROL, NULL, 8);
@@ -329,7 +328,7 @@ usb_device_t *usb_setup_device(usb_device_t *parent, struct usb_bus *bus, uint8_
             if (desc[1] == USB_DESC_TYPE_ENDPOINT) {
                 /* TODO: populate endpoint */
                 printf(" - usb: found endpoint under interface %d\n", i);
-                if (desc[0] < 7 || desc + 7 >= desc_end) {
+                if (desc[0] < 7 || desc + 7 > desc_end) {
                     printf("WARN: usb: malformed endpoint descriptor under interface %d\n", i);
                     break;
                 }
@@ -347,6 +346,7 @@ usb_device_t *usb_setup_device(usb_device_t *parent, struct usb_bus *bus, uint8_
                     ep->max_packet_size = desc[4] | (desc[5] << 8);
                     ep->interval        = desc[6];
                     ep->interface       = iface;
+                    ep_no++;
 
                     printf(" with address %.2x (direction=%s)\n", ep->address & 0x7F,
                            ep->address & 0x80 ? "in" : "out");
@@ -361,7 +361,7 @@ usb_device_t *usb_setup_device(usb_device_t *parent, struct usb_bus *bus, uint8_
                 break;
             }
 
-            if (desc + desc[0] >= desc_end) {
+            if (desc + desc[0] > desc_end) {
                 printf("WARN: usb: descriptor overruns configuration buffer under interface %d\n", i);
                 break;
             }

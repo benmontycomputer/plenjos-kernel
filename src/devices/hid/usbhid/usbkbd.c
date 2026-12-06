@@ -7,7 +7,7 @@
 # include "lib/stdio.h"
 # include "timer/timer.h"
 
-static const uint8_t usbkbd_getreport_packet[8] = { 0xA1, 0x01, 0x00, 0x01, 0x00, 0x00, 0x08, 0x00 };
+// static const uint8_t usbkbd_getreport_packet[8] = { 0xA1, 0x01, 0x00, 0x01, 0x00, 0x00, 0x08, 0x00 };
 
 static const enum key_codes usbkbd_boot_modcodes[8]
     = { KEY_LEFT_CTRL,  KEY_LEFT_SHIFT,  KEY_LEFT_ALT,  KEY_LEFT_META,
@@ -61,15 +61,29 @@ static inline void usbkbd_boot_send_from_packet(kbd_buffer_state_t *buffer_state
     kbd_buffer_push(buffer_state, event);
 }
 
-static void usbkbd_poll_timeout_func(void *data) {
+static void usbkbd_report(void *data, const uint8_t *buf, size_t len, int result);
+
+static void usbkbd_restart(void *data) {
+    usb_interface_t *iface = data;
+    struct usbhid_interface_driver_data *iface_driver_data
+        = (struct usbhid_interface_driver_data *)iface->iface_driver_data;
+
+    usb_interrupt_stop(&iface->endpoints[iface_driver_data->int_endpoint_no]);
+    usb_interrupt_start(&iface->endpoints[iface_driver_data->int_endpoint_no], 8, usbkbd_report, iface);
+}
+
+static void usbkbd_report(void *data, const uint8_t *buf, size_t len, int result) {
     usb_interface_t *iface = (usb_interface_t *)data;
     struct usbhid_interface_driver_data *iface_driver_data
         = (struct usbhid_interface_driver_data *)iface->iface_driver_data;
 
-    uint8_t buf[8]                   = { 0 };
-    kbd_buffer_state_t *buffer_state = (kbd_buffer_state_t *)iface_driver_data->endpoint->func_args;
+    if (result) {
+        // TODO: fixed # of retries before giving up?
+        set_timeout(100, usbkbd_restart, iface);
+        return;
+    }
 
-    usb_control_transfer(iface->device, usbkbd_getreport_packet, buf, 8, true, 0);
+    kbd_buffer_state_t *buffer_state = (kbd_buffer_state_t *)iface_driver_data->endpoint->func_args;
 
     uint8_t *prev           = iface_driver_data->last_boot_status;
     uint8_t mods            = buf[0];
@@ -137,7 +151,7 @@ static void usbkbd_poll_timeout_func(void *data) {
     }
 
     memcpy(prev, buf, 8);
-    set_timeout(10, usbkbd_poll_timeout_func, iface);
+    // set_timeout(10, usbkbd_poll_timeout_func, iface);
 }
 
 int usbkbd_driver_init(usb_interface_t *iface) {
@@ -148,21 +162,31 @@ int usbkbd_driver_init(usb_interface_t *iface) {
 # endif
 
     int res = usbhid_set_protocol(iface, false);
-
     if (res != 0) {
         kout(KERNEL_SEVERE_EXTERNAL_FAULT, "usbkbd_driver_init(): failed to switch to boot protocol!\n");
         return -EIO;
     }
 
+    res = usbhid_set_idle(iface, 0);
+    if (res != 0) {
+        // Failure is not fatal here
+        kout(KERNEL_WARN, "usbkbd_driver_init(): warn: failed to set idle to 0!\n");
+        res = 0;
+    }
+
+    struct usbhid_interface_driver_data *iface_driver_data
+        = (struct usbhid_interface_driver_data *)iface->iface_driver_data;
+
     kbd_buffer_state_t *buffer_state = NULL;
-    res = kbd_register(&buffer_state, &((struct usbhid_interface_driver_data *)iface->iface_driver_data)->endpoint);
+    res                              = kbd_register(&buffer_state, &iface_driver_data->endpoint);
 
     if (res < 0) {
         kout(KERNEL_SEVERE_EXTERNAL_FAULT, "usbkbd_driver_init(): kbd_register() failed (errno %d)\n", res);
         return res;
     }
 
-    set_timeout(10, usbkbd_poll_timeout_func, iface);
+    // set_timeout(10, usbkbd_poll_timeout_func, iface);
+    usb_interrupt_start(&iface->endpoints[iface_driver_data->int_endpoint_no], 8, usbkbd_report, iface);
     return 0;
 }
 

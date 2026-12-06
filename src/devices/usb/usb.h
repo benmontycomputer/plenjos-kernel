@@ -76,6 +76,12 @@ typedef enum usb_endpoint_attr {
 # define USB_ENDPOINT_DIR_OUT 0x00
 # define USB_ENDPOINT_DIR_IN  0x80
 
+typedef struct usb_irq_transfer usb_irq_transfer_t; /* for host driver */
+
+// This must be quick, uninterrupted (e.g. no sleeps or anything), and not call stop_irq or anything. Real work should
+// be done in a worker called from here.
+typedef void (*usb_irq_done_t)(void *data, const uint8_t *buf, size_t len, int result);
+
 struct usb_endpoint {
     uint8_t address; /* bit 7 = direction (1 = in) */
     usb_endpoint_attr_t attributes : 8;
@@ -83,6 +89,7 @@ struct usb_endpoint {
     uint8_t interval;
 
     usb_interface_t *interface;
+    usb_irq_transfer_t *irq;
 };
 
 struct usb_interface {
@@ -126,23 +133,29 @@ struct usb_device {
     bool connected;
     bool enumerated;
 
+    bool low_speed;
+
     struct usb_host_driver *host_driver;
     void *host_driver_data;
 };
 
-typedef int (*usb_host_driver_control_transfer_func_t)(usb_device_t *dev, const uint8_t *setup_packet, uint8_t *data_buffer,
-                                                       size_t data_length, bool data_in, uint32_t timeout_ms);
+typedef int (*usb_host_driver_control_transfer_func_t)(usb_device_t *dev, const uint8_t *setup_packet,
+                                                       uint8_t *data_buffer, size_t data_length, bool data_in,
+                                                       uint32_t timeout_ms);
 typedef int (*usb_host_driver_bulk_transfer_func_t)(usb_endpoint_t *endpoint, uint8_t *buffer, size_t length,
                                                     uint32_t timeout_ms);
-typedef int (*usb_host_driver_interrupt_transfer_func_t)(usb_endpoint_t *endpoint, uint8_t *buffer, size_t length,
-                                                         uint32_t timeout_ms);
+typedef usb_irq_transfer_t *(*usb_host_driver_interrupt_start_func_t)(usb_endpoint_t *endpoint, size_t len,
+                                                                      usb_irq_done_t done, void *data);
+typedef void (*usb_host_driver_interrupt_stop_func_t)(usb_irq_transfer_t *transfer);
+
 typedef int (*usb_host_driver_iso_transfer_func_t)(usb_endpoint_t *endpoint, uint8_t *buffer, size_t length,
                                                    uint32_t timeout_ms);
 
 struct usb_host_driver {
     usb_host_driver_control_transfer_func_t control_transfer_func;
     usb_host_driver_bulk_transfer_func_t bulk_transfer_func;
-    usb_host_driver_interrupt_transfer_func_t interrupt_transfer_func;
+    usb_host_driver_interrupt_start_func_t interrupt_start_func;
+    usb_host_driver_interrupt_stop_func_t interrupt_stop_func;
     usb_host_driver_iso_transfer_func_t iso_transfer_func;
 };
 
@@ -169,13 +182,16 @@ int usb_control_transfer(usb_device_t *dev,
 
 /* Data transfers; these will validate endpoint type before passing it off to the host driver */
 int usb_bulk_transfer(usb_endpoint_t *ep, uint8_t *buffer, size_t length, uint32_t timeout_ms);
-int usb_interrupt_transfer(usb_endpoint_t *ep, uint8_t *buffer, size_t length, uint32_t timeout_ms);
+int usb_interrupt_start(usb_endpoint_t *ep, size_t len, usb_irq_done_t done, void *data);
+void usb_interrupt_stop(usb_endpoint_t *ep);
 int usb_iso_transfer(usb_endpoint_t *ep, uint8_t *buffer, size_t length, uint32_t timeout_ms);
 
 struct usb_host_driver usb_populate_host_driver(usb_host_driver_control_transfer_func_t ctrl_transfer,
-                                                usb_host_driver_bulk_transfer_func_t bulk_transfer);
+                                                usb_host_driver_bulk_transfer_func_t bulk_transfer,
+                                                usb_host_driver_interrupt_start_func_t interrupt_start,
+                                                usb_host_driver_interrupt_stop_func_t interrupt_stop);
 
 usb_device_t *usb_setup_device(usb_device_t *parent, struct usb_bus *bus, uint8_t new_address, uint8_t port,
-                               struct usb_host_driver *host_driver, void *host_driver_data);
+                               bool low_speed, struct usb_host_driver *host_driver, void *host_driver_data);
 
 #endif // __KERNEL_SUPPORT_DEV_USB
