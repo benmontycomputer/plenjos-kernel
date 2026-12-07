@@ -148,7 +148,7 @@ static void emit_leaf(struct vm_ctx *c, uint64_t virt, uint32_t size_class, uint
 }
 
 static inline uint64_t *table_of(uint64_t entry) {
-    return (uint64_t *)phys_to_virt(entry & ADDR_4K);
+    return phys_to_virt(entry & ADDR_4K);
 }
 
 static void walk(struct vm_ctx *c, uint64_t *pml4) {
@@ -208,7 +208,7 @@ static void print_totals(const char *name, const struct vm_totals *t) {
            t->bytes >> 10, t->pages[0], t->pages[1], t->pages[2], t->wx_bytes >> 10, t->user_bytes >> 10);
 }
 
-void vm_dump(const char *label, pml4_t *pml4, uint32_t halves) {
+void vm_dump(const char *label, pte_t *pml4, uint32_t halves) {
     if (!pml4) {
         printf("vm_dump(%s): NULL pml4\n", label);
         return;
@@ -223,7 +223,7 @@ void vm_dump(const char *label, pml4_t *pml4, uint32_t halves) {
     add_region(&ctx, "kernel heap", KERNEL_HEAP_START_ADDR, KERNEL_HEAP_START_ADDR + (1ULL << 40));
     add_region(&ctx, "tss stacks", TSS_REGION_BASE, TSS_STACK_ADDR);
     add_region(&ctx, "hhdm", HHDM_OFFSET, HHDM_OFFSET + (1ULL << 40));
-    add_region(&ctx, "lapic", LAPIC_BASE, LAPIC_BASE + PAGE_LEN);
+    add_region(&ctx, "lapic", (uint64_t)LAPIC_BASE, (uint64_t)LAPIC_BASE + PAGE_LEN);
     // add_region(&ctx, "ioapic", IOAPIC_ADDR, IOAPIC_ADDR + PAGE_LEN);
     add_region(&ctx, "ld.so", LINKER_OFFS, LINKER_OFFS + (16ULL << 20));
     add_region(&ctx, "user dso area", 0x00007F0000000000ULL, 0x00007FFF00000000ULL);

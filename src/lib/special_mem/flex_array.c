@@ -8,16 +8,16 @@ void *_flex_array_alloc(size_t n, size_t item_size) {
     void *end = NULL;
 
     for (size_t i = 0; i < n_pg; i++) {
-        uint64_t frame = find_next_free_frame();
+        physptr_t frame = find_next_free_frame();
         if (!frame) {
             while (start) {
-                frame = virt_to_phys((uint64_t)start);
+                frame = virt_to_phys(start);
                 start = *FLEX_ARRAY_NEXT_PTR(start);
-                phys_mem_unref_frame(phys_addr_to_frame_struct(frame));
+                phys_mem_unref_frame(phys_to_frame(frame));
             }
             return NULL;
         }
-        void *page = (void *)phys_to_virt(frame);
+        void *page = phys_to_virt(frame);
         memset(page, 0, PAGE_LEN);
         if (end) {
             *FLEX_ARRAY_NEXT_PTR(end) = (void *)page;

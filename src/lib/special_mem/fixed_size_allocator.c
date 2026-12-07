@@ -64,7 +64,7 @@ static void _fsa_add_page(fixed_size_allocator_t *fsa) {
         return;
     }
 
-    void *page                  = (void *)phys_to_virt(phys);
+    void *page                  = phys_to_virt(phys);
     _fsa_free_slot_t *last_free = _fsa_setup_page(page, NULL, fsa);
     _fsa_set_page_free_ind(page, 0);
     _fsa_set_page_prev(page, fsa->last_page);

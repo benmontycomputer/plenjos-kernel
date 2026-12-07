@@ -32,7 +32,7 @@ uint32_t phys_mem_unref_frame(phys_mem_free_frame_t *frame) {
     uint32_t refcnt = (frame->flags & ~FRAME_FLAG_USABLE);
 
     if (refcnt == 0) {
-        kout(KERNEL_PANIC, "phys_mem_unref_frame(): frame at phys %p (frame %p) has no references\n", frame_struct_to_phys_addr(frame), frame);
+        kout(KERNEL_PANIC, "phys_mem_unref_frame(): frame at phys %p (frame %p) has no references\n", frame_to_phys(frame), frame);
     }
 
     return --(frame->flags);
@@ -40,7 +40,7 @@ uint32_t phys_mem_unref_frame(phys_mem_free_frame_t *frame) {
 
 phys_mem_free_frame_t *fm2 = NULL;
 
-uint64_t find_next_free_frame() {
+physptr_t find_next_free_frame() {
     mutex_lock(&phys_mem_lock);
 
     phys_mem_free_frame_t *frame = phys_mem_frame_map_next_free;
@@ -90,12 +90,5 @@ uint64_t find_next_free_frame() {
 
     mutex_unlock(&phys_mem_lock);
 
-    return frame_struct_to_phys_addr(frame);
-}
-
-void alloc_page_frame(page_t *page, int user, int writeable) {
-    page->present = 1;
-    page->rw      = writeable;
-    page->user    = user;
-    page->frame   = find_next_free_frame() >> 12;
+    return frame_to_phys(frame);
 }

@@ -5,12 +5,9 @@
 #include "lib/string.h"
 #include "memory/kmalloc.h"
 #include "memory/mm.h"
-#include "memory/mm_common.h"
 #include "plenjos/errno.h"
 #include "plenjos/limits.h"
 #include "proc/task.h"
-
-#include <stdbool.h>
 
 // TODO: any attempts to read/write from an out-of-bounds buffer should kill the process (segfault?)
 
@@ -38,7 +35,7 @@ int copy_to_user_buf(void *dest, const void *src, size_t count, bool override_wr
         if (!phys) {
             return -EFAULT;
         }
-        void *dest = (void *)phys_to_virt((uint64_t)phys);
+        void *dest = phys_to_virt(phys);
 
         if (offs == 0) {
             // First page (or we only need 1 page); might not have to write a full page
@@ -80,7 +77,7 @@ int copy_to_kernel_buf(void *dest, const void *src, size_t count, mm_t *mm) {
         if (!phys) {
             return -EFAULT;
         }
-        void *src = (void *)phys_to_virt((uint64_t)phys);
+        void *src = phys_to_virt(phys);
 
         if (offs == 0) {
             // First page (or we only need 1 page); might not have to read a full page
@@ -118,7 +115,7 @@ static ssize_t strnlen_user(mm_t *mm, uint64_t user_ptr, size_t max_len) {
         if (!phys) {
             return -EFAULT;
         }
-        const char *chunk = (const char *)phys_to_virt(phys);
+        const char *chunk = phys_to_virt(phys);
 
         for (size_t i = 0; i < in_page && len < max_len; i++, len++) {
             if (chunk[i] == '\0') {

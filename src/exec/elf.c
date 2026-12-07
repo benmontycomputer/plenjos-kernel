@@ -5,7 +5,6 @@
 #include "lib/string.h"
 #include "memory/kmalloc.h"
 #include "memory/mm.h"
-#include "memory/mm_common.h"
 #include "plenjos/errno.h"
 
 #include <stdbool.h>
@@ -43,7 +42,7 @@ static int elf_copy(void *dest, void *src, size_t count, mm_t *mm) {
             chunk = count - offs;
         }
 
-        memcpy((void *)phys_to_virt(paddr), (uint8_t *)src + offs, chunk);
+        memcpy(phys_to_virt(paddr), (uint8_t *)src + offs, chunk);
         offs += chunk;
     }
 

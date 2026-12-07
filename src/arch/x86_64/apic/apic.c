@@ -16,10 +16,10 @@
 // osdev wiki and
 // https://github.com/baponkar/KeblaOS/blob/main/kernel/src/arch/interrupt/apic/apic.c
 
-uint64_t LAPIC_BASE = 0x0; // = 0xFEE00000;
+volatile uint8_t *LAPIC_BASE = 0x0; // = 0xFEE00000;
 
 static void write_reg(uint32_t reg, uint32_t value) {
-    *((volatile uint32_t *)(LAPIC_BASE + (uint64_t)reg)) = value;
+    *((volatile uint32_t *)(LAPIC_BASE + reg)) = value;
 }
 
 void apic_send_eoi() {
@@ -27,7 +27,7 @@ void apic_send_eoi() {
 }
 
 static uint32_t read_reg(uint32_t reg) {
-    return *((volatile uint32_t *)(LAPIC_BASE + (uint64_t)reg));
+    return *((volatile uint32_t *)(LAPIC_BASE + reg));
 }
 
 bool is_apic_enabled() {
@@ -112,9 +112,9 @@ void enable_apic() {
     // This is mapped in acpi.c
 
     /* Hardware enable the Local APIC if it wasn't enabled */
-    if (!is_apic_enabled()) write_reg(IA32_APIC_BASE_MSR, LAPIC_BASE | IA32_APIC_BASE_MSR_ENABLE);
+    if (!is_apic_enabled()) write_msr(IA32_APIC_BASE_MSR, read_msr(IA32_APIC_BASE_MSR) | IA32_APIC_BASE_MSR_ENABLE);
 
-    write_reg(0xF0, read_reg(0xF0) | 0x100);
+    write_reg(0xF0, read_reg(0xF0) | 0x100 | 0xFF);
 
     apic_send_eoi();
 }

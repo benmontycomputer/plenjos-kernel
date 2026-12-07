@@ -9,12 +9,11 @@
 #include "lib/stdio.h"
 
 #include "memory/kmalloc.h"
-#include "memory/mm_common.h"
+#include "memory/mm.h"
 
 #include "plenjos/syscall.h"
 #include "plenjos/types.h"
 #include "plenjos/stat.h"
-#include "plenjos/errno.h"
 
 #include "syscall/syscall_helpers.h"
 

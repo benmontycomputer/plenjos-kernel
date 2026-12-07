@@ -160,7 +160,7 @@ struct uhci_frame_list_entry {
     unsigned enable : 1; /* 0 = valid, 1 = empty */
     unsigned type   : 1; /* 0 = TD, 1 = QH */
     int reserved    : 2;
-    uint32_t ptr    : 28;
+    physptr32_t ptr : 28;
 } __attribute__((packed));
 
 struct uhci_qh {

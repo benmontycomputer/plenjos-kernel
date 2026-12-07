@@ -1,9 +1,9 @@
 #pragma once
 
+#include "memory/mm.h"
+
 #include <stddef.h>
 #include <stdint.h>
-
-#include "memory/mm_common.h"
 
 #define PT_LOAD    1
 #define PT_DYNAMIC 2
@@ -19,7 +19,7 @@ typedef struct ELF_dyn {
 struct ELF_header {
     /* Identification */
     uint32_t magic;
-    uint8_t bits; // 1 = 32 bit; 2 = 64 bit
+    uint8_t bits;   // 1 = 32 bit; 2 = 64 bit
     uint8_t endian; // 1 = little endian (x86, default ARM); 2 = big endian
     uint8_t header_ver;
     uint8_t os_abi; // 0 for System V
@@ -42,8 +42,8 @@ struct ELF_header {
 } __attribute__((packed));
 
 #define ELF_PHDR_EX 0x1
-#define ELF_PHDR_W 0x2
-#define ELF_PHDR_R 0x4
+#define ELF_PHDR_W  0x2
+#define ELF_PHDR_R  0x4
 
 struct ELF_program_header {
     uint32_t type;

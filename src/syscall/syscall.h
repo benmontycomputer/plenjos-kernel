@@ -4,7 +4,6 @@
 
 #include "kernel.h"
 
-#include "memory/mm_common.h"
 #include "proc/task.h"
 
 #include "plenjos/stat.h"

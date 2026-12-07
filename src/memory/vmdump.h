@@ -16,7 +16,7 @@
  *
  * Call this after acpi/ioapic init so the LAPIC/IOAPIC annotations are valid.
  */
-void vm_dump(const char *label, pml4_t *pml4, uint32_t halves);
+void vm_dump(const char *label, pte_t *pml4, uint32_t halves);
 
 /** True if the kernel command line contains the standalone word "vmdump". */
 bool vm_dump_requested(const char *cmdline);

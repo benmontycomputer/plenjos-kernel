@@ -39,6 +39,19 @@ static inline void uhci_clear_register_bits(uhci_controller_t *controller, uint1
     uhci_write_register(controller, reg_offset, reg);
 }
 
+static inline struct uhci_qh *entry_to_qh(struct uhci_frame_list_entry entry) {
+    return phys_to_virt(entry.ptr << 4);
+}
+
+// NOTE: enable is flipped
+static inline struct uhci_frame_list_entry frame_list_entry_new(void *element, int enable, int type) {
+    return (struct uhci_frame_list_entry) {
+        .ptr    = element ? (get_physaddr32((ptr_t)element, kernel_mm) >> 4) : 0,
+        .enable = enable,
+        .type   = type,
+    };
+}
+
 /* TODO: consider using mass-allocated blocks instead of individual kmalloc_heap calls */
 static void *uhci_alloc_td() {
     void *td = kmalloc_heap(sizeof(struct uhci_td));
@@ -80,8 +93,7 @@ static void uhci_free_td_chain(struct uhci_td *td_start) {
     while (td_curr) {
         struct uhci_td *td_next = NULL;
         if (td_curr->next_td.terminate == 0) {
-            uint32_t next_td_phys = td_curr->next_td.ptr << 4;
-            td_next               = (struct uhci_td *)phys_to_virt((physptr_t)next_td_phys);
+            td_next = (struct uhci_td *)td_curr->data_next;
         }
 
         uhci_free_td(td_curr);
@@ -122,11 +134,7 @@ static int uhci_insert_qh_and_wait_td(uhci_controller_t *controller, struct uhci
 
     qh->horiz_link_ptr = controller->qh_1ms.horiz_link_ptr;
 
-    controller->qh_1ms.horiz_link_ptr
-        = (struct uhci_frame_list_entry) { .enable   = 0,
-                                           .ptr      = get_physaddr32((uint64_t)qh, kernel_mm) >> 4,
-                                           .type     = UHCI_FRAME_LIST_ENTRY_TYPE_QH,
-                                           .reserved = 0 };
+    controller->qh_1ms.horiz_link_ptr = frame_list_entry_new(qh, 0, UHCI_FRAME_LIST_ENTRY_TYPE_QH);
 
     mutex_unlock(&controller->qh_lock);
     irq_restore(_i);
@@ -163,12 +171,7 @@ static struct uhci_pending *uhci_insert_periodic_qh(uhci_controller_t *controlle
     }
     *slot = transfer;
 
-    struct uhci_frame_list_entry entry = {
-        .enable   = 0,
-        .ptr      = get_physaddr32((uint64_t)qh, kernel_mm) >> 4,
-        .type     = UHCI_FRAME_LIST_ENTRY_TYPE_QH,
-        .reserved = 0,
-    };
+    struct uhci_frame_list_entry entry = frame_list_entry_new(qh, 0, UHCI_FRAME_LIST_ENTRY_TYPE_QH);
 
     if (interval < 2) {
         qh->horiz_link_ptr                = controller->qh_1ms.horiz_link_ptr;
@@ -215,14 +218,18 @@ static void uhci_remove_qh(uhci_controller_t *controller, struct uhci_qh *qh) {
         td->next_td.ptr       = 0;
     }
 
-    uint32_t qh_phys                            = get_physaddr32((uint64_t)qh, kernel_mm);
-    volatile struct uhci_frame_list_entry *link = &controller->qh_32ms.horiz_link_ptr;
-    while (!link->enable) {
-        if (((uint32_t)link->ptr << 4) == qh_phys) {
-            *link = qh->horiz_link_ptr; /* splice it out */
-            break;
+    physptr32_t qh_phys = get_physaddr32((ptr_t)qh, kernel_mm);
+    if (qh_phys) {
+        qh                                          = phys_to_virt(qh_phys);
+        volatile struct uhci_frame_list_entry *link = &controller->qh_32ms.horiz_link_ptr;
+        while (!link->enable) {
+            struct uhci_qh *entry = entry_to_qh(*link);
+            if (entry == qh) {
+                *link = qh->horiz_link_ptr; /* splice it out */
+                break;
+            }
+            link = &entry->horiz_link_ptr;
         }
-        link = &((struct uhci_qh *)phys_to_virt((uint64_t)link->ptr << 4))->horiz_link_ptr;
     }
 
     mutex_unlock(&controller->qh_lock);
@@ -332,9 +339,7 @@ static int uhci_control_transfer(uhci_controller_t *controller, uint8_t device_a
 
     qh->horiz_link_ptr.enable = 1;
 
-    qh->element_link_ptr.enable = 0;
-    qh->element_link_ptr.type   = UHCI_FRAME_LIST_ENTRY_TYPE_TD;
-    qh->element_link_ptr.ptr    = (get_physaddr32((uint64_t)setup_td, kernel_mm)) >> 4;
+    qh->element_link_ptr = frame_list_entry_new(setup_td, 0, UHCI_FRAME_LIST_ENTRY_TYPE_TD);
 
     /* Data */
     struct uhci_td *prev = setup_td;
@@ -460,10 +465,8 @@ static int uhci_bulk_transfer(usb_endpoint_t *endpoint, uint8_t *buffer, size_t 
         if (prev) {
             link_td(prev, td_next);
         } else {
-            qh->data_first_td           = (uint64_t)td_next;
-            qh->element_link_ptr.enable = 0;
-            qh->element_link_ptr.type   = UHCI_FRAME_LIST_ENTRY_TYPE_TD;
-            qh->element_link_ptr.ptr    = (get_physaddr32((uint64_t)td_next, kernel_mm)) >> 4;
+            qh->data_first_td    = (uint64_t)td_next;
+            qh->element_link_ptr = frame_list_entry_new(td_next, 0, UHCI_FRAME_LIST_ENTRY_TYPE_TD);
         }
 
         td_next->next_td.terminate = 1;
@@ -555,9 +558,7 @@ static usb_irq_transfer_t *uhci_interrupt_start(usb_endpoint_t *endpoint, size_t
 
     qh->horiz_link_ptr.enable = 1;
 
-    qh->element_link_ptr.enable = 0;
-    qh->element_link_ptr.type   = UHCI_FRAME_LIST_ENTRY_TYPE_TD;
-    qh->element_link_ptr.ptr    = (get_physaddr32((uint64_t)td, kernel_mm)) >> 4;
+    qh->element_link_ptr = frame_list_entry_new(td, 0, UHCI_FRAME_LIST_ENTRY_TYPE_TD);
 
     struct uhci_irq_data *arg = kmalloc_heap(sizeof(struct uhci_irq_data));
     if (!arg) {
@@ -810,9 +811,7 @@ static void uhci_irq_routine(registers_t *regs, void *data) {
                     p->first_td->status
                         = UHCI_TD_ACTIVE | UHCI_TD_IOC | UHCI_TD_SPD | (3u << 27)
                           | (((struct uhci_irq_data *)p->arg)->endpoint->interface->device->low_speed ? UHCI_TD_LS : 0);
-                    p->qh->element_link_ptr.ptr    = (get_physaddr32((uint64_t)p->first_td, kernel_mm)) >> 4;
-                    p->qh->element_link_ptr.enable = 0;
-                    p->qh->element_link_ptr.type   = UHCI_FRAME_LIST_ENTRY_TYPE_TD;
+                    p->qh->element_link_ptr = frame_list_entry_new(p->first_td, 0, UHCI_FRAME_LIST_ENTRY_TYPE_TD);
                 } else {
                     // Stalled; owner removes it
                     p->callback = UHCI_CALLBACK_DEAD;
@@ -941,26 +940,17 @@ int uhci_init(uhci_controller_t *controller, pci_device_t *pci_dev) {
         return -1;
     }
 
-    controller->frame_list_base = (struct uhci_frame_list_entry *)phys_to_virt(controller->frame_list_phys);
+    controller->frame_list_base = phys_to_virt(controller->frame_list_phys);
     memset(controller->frame_list_base, 0, 4096);
 
     /* 32 -> 16 -> 8 -> 4 -> 2 -> 1 ms queue heads */
-    controller->qh_1ms.horiz_link_ptr.ptr  = 0;
-    controller->qh_2ms.horiz_link_ptr.ptr  = get_physaddr32((uint64_t)&controller->qh_1ms, kernel_mm) >> 4;
-    controller->qh_4ms.horiz_link_ptr.ptr  = get_physaddr32((uint64_t)&controller->qh_2ms, kernel_mm) >> 4;
-    controller->qh_8ms.horiz_link_ptr.ptr  = get_physaddr32((uint64_t)&controller->qh_4ms, kernel_mm) >> 4;
-    controller->qh_16ms.horiz_link_ptr.ptr = get_physaddr32((uint64_t)&controller->qh_8ms, kernel_mm) >> 4;
-    controller->qh_32ms.horiz_link_ptr.ptr = get_physaddr32((uint64_t)&controller->qh_16ms, kernel_mm) >> 4;
-
-    controller->qh_1ms.horiz_link_ptr.type  = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-    controller->qh_2ms.horiz_link_ptr.type  = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-    controller->qh_4ms.horiz_link_ptr.type  = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-    controller->qh_8ms.horiz_link_ptr.type  = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-    controller->qh_16ms.horiz_link_ptr.type = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-    controller->qh_32ms.horiz_link_ptr.type = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-
-    /* 1ms is end of link */
-    controller->qh_1ms.horiz_link_ptr.enable = 1;
+    controller->qh_1ms.horiz_link_ptr
+        = frame_list_entry_new(NULL, 1, UHCI_FRAME_LIST_ENTRY_TYPE_QH); /* enable = 1 because 1ms is end of link */
+    controller->qh_2ms.horiz_link_ptr  = frame_list_entry_new(&controller->qh_1ms, 0, UHCI_FRAME_LIST_ENTRY_TYPE_QH);
+    controller->qh_4ms.horiz_link_ptr  = frame_list_entry_new(&controller->qh_2ms, 0, UHCI_FRAME_LIST_ENTRY_TYPE_QH);
+    controller->qh_8ms.horiz_link_ptr  = frame_list_entry_new(&controller->qh_4ms, 0, UHCI_FRAME_LIST_ENTRY_TYPE_QH);
+    controller->qh_16ms.horiz_link_ptr = frame_list_entry_new(&controller->qh_8ms, 0, UHCI_FRAME_LIST_ENTRY_TYPE_QH);
+    controller->qh_32ms.horiz_link_ptr = frame_list_entry_new(&controller->qh_16ms, 0, UHCI_FRAME_LIST_ENTRY_TYPE_QH);
 
     /* Disable vertical pointers */
     controller->qh_1ms.element_link_ptr.enable  = 1;
@@ -971,31 +961,22 @@ int uhci_init(uhci_controller_t *controller, pci_device_t *pci_dev) {
     controller->qh_32ms.element_link_ptr.enable = 1;
 
     for (int i = 0; i < 1024; i++) {
-        if ((i % 32) == 0) {
-            controller->frame_list_base[i].enable = 0;
-            controller->frame_list_base[i].type   = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-            controller->frame_list_base[i].ptr    = get_physaddr32((uint64_t)&controller->qh_32ms, kernel_mm) >> 4;
-        } else if ((i % 16 == 0)) {
-            controller->frame_list_base[i].enable = 0;
-            controller->frame_list_base[i].type   = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-            controller->frame_list_base[i].ptr    = get_physaddr32((uint64_t)&controller->qh_16ms, kernel_mm) >> 4;
-        } else if ((i % 8 == 0)) {
-            controller->frame_list_base[i].enable = 0;
-            controller->frame_list_base[i].type   = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-            controller->frame_list_base[i].ptr    = get_physaddr32((uint64_t)&controller->qh_8ms, kernel_mm) >> 4;
-        } else if ((i % 4 == 0)) {
-            controller->frame_list_base[i].enable = 0;
-            controller->frame_list_base[i].type   = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-            controller->frame_list_base[i].ptr    = get_physaddr32((uint64_t)&controller->qh_4ms, kernel_mm) >> 4;
-        } else if ((i % 2 == 0)) {
-            controller->frame_list_base[i].enable = 0;
-            controller->frame_list_base[i].type   = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-            controller->frame_list_base[i].ptr    = get_physaddr32((uint64_t)&controller->qh_2ms, kernel_mm) >> 4;
+        struct uhci_qh *qh;
+        if (i % 32 == 0) {
+            qh = &controller->qh_32ms;
+        } else if (i % 16 == 0) {
+            qh = &controller->qh_16ms;
+        } else if (i % 8 == 0) {
+            qh = &controller->qh_8ms;
+        } else if (i % 4 == 0) {
+            qh = &controller->qh_4ms;
+        } else if (i % 2 == 0) {
+            qh = &controller->qh_2ms;
         } else {
-            controller->frame_list_base[i].enable = 0;
-            controller->frame_list_base[i].type   = UHCI_FRAME_LIST_ENTRY_TYPE_QH;
-            controller->frame_list_base[i].ptr    = get_physaddr32((uint64_t)&controller->qh_1ms, kernel_mm) >> 4;
+            qh = &controller->qh_1ms;
         }
+
+        controller->frame_list_base[i] = frame_list_entry_new(qh, 0, UHCI_FRAME_LIST_ENTRY_TYPE_QH);
     }
 
     uhci_write_register(controller, UHCI_IO_FRBASEADD, (uint16_t)(controller->frame_list_phys & 0xFFFF));

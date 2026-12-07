@@ -9,7 +9,6 @@
 #include "lib/string.h"
 #include "memory/kmalloc.h"
 #include "memory/mm.h"
-#include "memory/mm_common.h"
 #include "plenjos/dev/fb.h"
 #include "plenjos/errno.h"
 #include "plenjos/syscall.h"
@@ -24,28 +23,6 @@
 #include <stdint.h>
 
 extern void *linker_elf_buf;
-
-/* uint64_t syscall(uint64_t rax, uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t r10, uint64_t r8,
-                                  uint64_t r9) {
-    uint64_t out;
-
-    asm volatile("mov %[_rax], %%rax\n"
-                 "mov %[_rdi], %%rdi\n"
-                 "mov %[_rsi], %%rsi\n"
-                 "mov %[_rdx], %%rdx\n"
-                 "mov %[_r10], %%r10\n"
-                 "mov %[_r8], %%r8\n"
-                 "mov %[_r9], %%r9\n"
-                 "int $0x80\n"
-                 "mov %%rax, %[_out]\n"
-                 : [_out] "=r"(out)
-                 : [_rax] "r"(rax), [_rdi] "r"(rdi), [_rsi] "r"(rsi), [_rdx] "r"(rdx), [_r10] "r"(r10), [_r8] "r"(r8),
-                   [_r9] "r"(r9)
-                 : "rax", "rdi", "rsi", "rdx", "r10", "r8", "r9" // Clobbered registers
-    );
-
-    return out;
-} */
 
 extern char *fb;
 extern int fb_scanline, fb_width, fb_height, fb_bytes_per_pixel;
@@ -68,7 +45,7 @@ void syscall(registers_t *regs, task_t *task) {
         // arg1: pointer to struct for framebuffer data
         // Map the framebuffer into the currently loaded page table
         // TODO: check if framebuffer is in use
-        int res = vmmap(virt_to_phys((uint64_t)fb), (void *)0x4000000000, (uint64_t)fb_scanline * (uint64_t)fb_height,
+        int res = vmmap(virt_to_phys(fb), (void *)0x4000000000, (uint64_t)fb_scanline * (uint64_t)fb_height,
                         VMA_USER | VMA_RW, NULL, mm);
         if (res) {
             printf("syscall_get_fb: vmmap failed (res %d)\n", res);
@@ -91,7 +68,7 @@ void syscall(registers_t *regs, task_t *task) {
         }
 
         if (valid) {
-            fb_info_t *out = (fb_info_t *)phys_to_virt(get_physaddr(arg1, mm));
+            fb_info_t *out = phys_to_virt(get_physaddr(arg1, mm));
 
             memset(out, 0, sizeof(fb_info_t));
 
@@ -105,37 +82,6 @@ void syscall(registers_t *regs, task_t *task) {
         } else {
             regs->rax = 0;
         }
-        break;
-    }
-    case SYSCALL_GET_KB: {
-        // printf("phys %p %p\n", kernel_pml4, get_physaddr((uint64_t)fb, kernel_pml4));
-        // VERY IMPORTANT CRITICAL TODO: don't allow random processes to modify the resulting buffer (some sort of
-        // access control is needed)
-        /* page_t *page = find_page((uint64_t)&kbd_buffer_state, false, current_pml4);
-        if (page && page->present) {
-            kout(KERNEL_WARN, "WARN: Something is already mapped at keyboard buffer's address in this process!\n");
-            if (get_physaddr((uint64_t)&kbd_buffer_state, current_pml4)
-                != get_physaddr((uint64_t)&kbd_buffer_state, kernel_pml4)) {
-                printf("And it's not the keyboard buffer! %p %p\n",
-                       get_physaddr((uint64_t)&kbd_buffer_state, current_pml4),
-                       get_physaddr((uint64_t)&kbd_buffer_state, kernel_pml4));
-                regs->rax = 0;
-            } else {
-                // Re-map to set proper permissions
-                map_virtual_memory_using_alloc(get_physaddr((uint64_t)&kbd_buffer_state, kernel_pml4),
-                                               (uint64_t)&kbd_buffer_state, sizeof(kbd_buffer_state_t),
-                                               PAGE_FLAG_PRESENT | PAGE_FLAG_USER | PAGE_FLAG_WRITE, alloc_paging_node,
-                                               current_pml4);
-                regs->rax = (uint64_t)&kbd_buffer_state;
-            }
-        } else {
-            map_virtual_memory_using_alloc(get_physaddr((uint64_t)&kbd_buffer_state, kernel_pml4),
-                                           (uint64_t)&kbd_buffer_state, sizeof(kbd_buffer_state_t),
-                                           PAGE_FLAG_PRESENT | PAGE_FLAG_USER | PAGE_FLAG_WRITE, alloc_paging_node,
-                                           current_pml4);
-            regs->rax = (uint64_t)&kbd_buffer_state;
-        } */
-        regs->rax = -ENOSYS;
         break;
     }
     case SYSCALL_MEMMAP: {
@@ -195,23 +141,6 @@ void syscall(registers_t *regs, task_t *task) {
     }
     case SYSCALL_PRINT_PTR: {
         printf("%p", ARG1(regs));
-        break;
-    }
-    case SYSCALL_KB_READ: {
-        /* while (kbd_buffer_empty()) {
-            asm volatile("sti");
-            // printf("empty\n");
-        } */
-
-        /* uint64_t event;
-        kbd_buffer_pop(&event);
-
-        // printf("%c", ch);
-
-        regs->rax = *(uint64_t *)&event; */
-
-        regs->rax = ENOSYS;
-
         break;
     }
     case SYSCALL_SLEEP: {
@@ -274,7 +203,15 @@ void syscall(registers_t *regs, task_t *task) {
         panic("SYSCALL_EXIT_GROUP not implemented!\n");
         break;
     }
+    case SYSCALL_SHM_ALLOC:
+    case SYSCALL_SHM_MAP:
+    case SYSCALL_SHM_UNMAP:
+    case SYSCALL_SHM_FREE: {
+        regs->rax = -ENOSYS;
+        break;
+    }
     default:
+        regs->rax = -ENOSYS;
         break;
     }
 

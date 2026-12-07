@@ -89,7 +89,7 @@ task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *
         fsa_free(&_task_fsa, task);
         return NULL;
     }
-    char *cwd = (char *)phys_to_virt(cwd_frame);
+    char *cwd = phys_to_virt(cwd_frame);
     memset(cwd, 0, PAGE_LEN);
     task->cwd = cwd;
 
@@ -172,7 +172,7 @@ void task_exit(task_t *task) {
     // Stop the task if it is on another core
     if (!is_self) kill_task(task);
 
-    phys_mem_unref_frame(phys_addr_to_frame_struct(virt_to_phys((uint64_t)task->cwd)));
+    phys_mem_unref_frame(phys_to_frame(virt_to_phys(task->cwd)));
 
     // Any core/task that still has this mm loaded holds its own reference
     mm_t *mm = task->mm;
@@ -420,7 +420,7 @@ int execute(const char *path, task_t *task, int argc, char *const *argv, int env
         mm_unref(new_mm);
         return -ENOMEM;
     }
-    uint64_t *rsp_og = (uint64_t *)(phys_to_virt(stack_top_phys) + 0x1000);
+    uint64_t *rsp_og = (uint64_t *)((ptr_t)phys_to_virt(stack_top_phys) + 0x1000);
 
     // Initial user stack, SysV-style (what crt0/ld.so expect), lowest address first:
     //   argc | argv[0..argc-1] | NULL | envp[0..envc-1] | NULL | (pad) | ...strings...

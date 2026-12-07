@@ -8,8 +8,6 @@
 
 #include <stdint.h>
 
-// TODO: important: strong uncacheable
-
 #define MAX_IOAPICS 8
 
 struct ioapic {
@@ -44,13 +42,13 @@ static void ioapic_add(uint64_t phys, uint32_t gsi_base) {
 
     uint64_t page = phys & ~(uint64_t)0xFFF;
 
-    int res = vmmap(page, (void *)phys_to_virt(page), PAGE_LEN, VMA_RW, NULL, kernel_mm);
+    int res = vmmap(page, phys_to_virt(page), PAGE_LEN, VMA_RW | VMA_UC_STRONG, NULL, kernel_mm);
     if (res) {
         panic("enable_ioapic(): vmmap failed with res %d!\n", res);
     }
 
     struct ioapic *ioapic = &ioapics[ioapic_count++];
-    ioapic->regs          = (uint32_t *)phys_to_virt(phys);
+    ioapic->regs          = phys_to_virt(phys);
     ioapic->gsi_base      = gsi_base;
 
     ioapic->pins = ((ioapic_read_reg(ioapic, IOAPICVER) >> 16) & 0xFF) + 1;

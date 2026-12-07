@@ -49,13 +49,13 @@ void init_memory_manager() {
 }
 
 // Function to allocate a new page table / page directory / page directory pointer table
-uint64_t *alloc_paging_node() {
-    uint64_t *pt = (uint64_t *)find_next_free_frame();
-    if (!pt) {
-        kout(KERNEL_WARN, "alloc_paging_node(): OOM: failed to allocate paging node\n");
+pte_t *alloc_paging_node() {
+    physptr_t phys = find_next_free_frame();
+    if (!phys) {
+        kout(KERNEL_WARN, "OOM: alloc_paging_node(): failed to allocate paging node\n");
         return NULL; // Allocation failed
     }
-    pt = (uint64_t *)phys_to_virt((uint64_t)pt);
+    pte_t *pt = phys_to_virt(phys);
     memset(pt, 0, PAGE_LEN); // Zero out the page table
     return pt;
 }
@@ -63,24 +63,24 @@ uint64_t *alloc_paging_node() {
 mm_t *mm_new() {
     mm_t *mm = fsa_alloc(&_mm_fsa);
     if (!mm) {
-        kout(KERNEL_WARN, "mm_new(): OOM: fsa_alloc() failed!\n");
+        kout(KERNEL_WARN, "OOM: mm_new(): fsa_alloc() failed!\n");
         return NULL;
     }
 
     mm->lock = (rwsem_t)RWSEM_INIT;
 
-    mm->pml4 = (pml4_t *)alloc_paging_node();
+    mm->pml4 = alloc_paging_node();
     if (!mm->pml4) {
-        kout(KERNEL_WARN, "mm_new(): OOM: couldn't allocate PML4\n");
+        kout(KERNEL_WARN, "OOM: mm_new(): couldn't allocate PML4\n");
         fsa_free(&_mm_fsa, mm);
         return NULL;
     }
 
     for (int i = 256; i < 512; i++) {
-        mm->pml4->entries[i] = kernel_pml4->entries[i];
+        mm->pml4[i] = kernel_pml4[i];
     }
 
-    mm->cr3 = virt_to_phys((uint64_t)mm->pml4);
+    mm->cr3 = virt_to_phys(mm->pml4);
 
     mm_ref(mm);
 

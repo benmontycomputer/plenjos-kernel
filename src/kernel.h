@@ -49,6 +49,7 @@ typedef unsigned long ptr_t;
 
 // For easier code readability
 typedef ptr_t physptr_t;
+typedef uint32_t physptr32_t;
 typedef ptr_t frame_t; // Specifically for addresses that are bitshifted
 
 /**

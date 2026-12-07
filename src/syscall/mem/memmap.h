@@ -1,10 +1,7 @@
 #pragma once
 
-#include "memory/mm_common.h"
+#include "memory/mm.h"
 #include "plenjos/syscall.h"
-
-#include <stddef.h>
-#include <stdint.h>
 
 void *syscall_routine_memmap(void *addr, size_t length, syscall_memmap_flags_t flags, mm_t *mm);
 void *syscall_routine_memmap_file(void *addr, size_t length, syscall_memmap_flags_t flags, int fd, size_t file_offset,

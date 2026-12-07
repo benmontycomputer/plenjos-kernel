@@ -99,6 +99,10 @@ static int _vm_prepare_range_nolock(void *virt_start, size_t len, vma_flags_t re
     } else {
         vma->flags |= VMA_EXEC;
     }
+    if (requested_flags & VMA_UC_STRONG) {
+        vma->flags |= VMA_UC_STRONG;
+        page_flags |= PAGE_FLAG_CACHE_DISABLE | PAGE_FLAG_WRITE_THROUGH;
+    }
 
     vma->start = start;
     vma->end   = end;
@@ -134,43 +138,46 @@ static inline int map_page(physptr_t phys, ptr_t virt, uint64_t pt_flags, uint64
     }
 
     uint32_t i_pml4, i_pdpt, i_pd, i_pt;
-    uint64_t *pdpt_table, *pd_table, *pt_table;
+    pte_t *pdpt_table, *pd_table, *pt_table;
 
-    addr_split((uint64_t)virt, &i_pml4, &i_pdpt, &i_pd, &i_pt);
+    addr_split(virt, &i_pml4, &i_pdpt, &i_pd, &i_pt);
 
     // Search for a page directory pointer table; create if not found
-    if (!(((uint64_t *)mm->pml4)[i_pml4] & PAGE_FLAG_PRESENT)) {
+    if (!pte_present(mm->pml4[i_pml4])) {
         // Allocate a new page directory pointer table and add it to the pml4 table
-        pdpt_table                     = alloc_paging_node();
-        ((uint64_t *)mm->pml4)[i_pml4] = (virt_to_phys((uint64_t)pdpt_table) | pt_flags);
+        pdpt_table       = alloc_paging_node();
+        if (!pdpt_table) return -ENOMEM;
+        mm->pml4[i_pml4] = pte_make(virt_to_phys(pdpt_table), pt_flags);
     } else {
         // Retrieve the page directory pointer table, making sure to discard unnecessary bits.
-        pdpt_table = (uint64_t *)phys_to_virt((uint64_t)((uint64_t *)mm->pml4)[i_pml4] & PHYSADDR_MASK);
+        pdpt_table = pte_to_table(mm->pml4[i_pml4]);
     }
 
     // Search for a page directory table; create if not found
-    if (!(pdpt_table[i_pdpt] & PAGE_FLAG_PRESENT)) {
+    if (!pte_present(pdpt_table[i_pdpt])) {
         // Allocate a new page directory table and add it to the page directory pointer table
         pd_table           = alloc_paging_node();
-        pdpt_table[i_pdpt] = (virt_to_phys((uint64_t)pd_table) | pt_flags);
+        if (!pd_table) return -ENOMEM;
+        pdpt_table[i_pdpt] = pte_make(virt_to_phys(pd_table), pt_flags);
     } else {
         // Retrieve the page directory table, making sure to discard unnecessary bits
-        pd_table = (uint64_t *)phys_to_virt((uint64_t)pdpt_table[i_pdpt] & PHYSADDR_MASK);
+        pd_table = pte_to_table(pdpt_table[i_pdpt]);
     }
 
     // Search for a page table; create if not found
-    if (!(pd_table[i_pd] & PAGE_FLAG_PRESENT)) {
+    if (!pte_present(pd_table[i_pd])) {
         // Allocate a new page table and add it to the page directory table
         pt_table       = alloc_paging_node();
-        pd_table[i_pd] = (virt_to_phys((uint64_t)pt_table) | pt_flags);
+        if (!pt_table) return -ENOMEM;
+        pd_table[i_pd] = pte_make(virt_to_phys(pt_table), pt_flags);
     } else {
         // Retrieve the page table, making sure to discard unnecessary bits
-        pt_table = (uint64_t *)phys_to_virt((uint64_t)pd_table[i_pd] & PHYSADDR_MASK);
+        pt_table = pte_to_table(pd_table[i_pd]);
     }
 
-    pt_table[i_pt] = ((phys & PHYSADDR_MASK) | page_flags);
+    pt_table[i_pt] = pte_make(phys, page_flags);
     if (zero) {
-        memset((void *)phys_to_virt(phys), 0, PAGE_LEN);
+        memset(phys_to_virt(phys), 0, PAGE_LEN);
     }
 
     // TODO: if the steps after finding free frame can fail, we must unref that frame
@@ -184,28 +191,24 @@ static void _clear_pte_nolock(ptr_t v, mm_t *mm) {
     uint32_t i_pml4, i_pdpt, i_pd, i_pt;
     addr_split((uint64_t)v, &i_pml4, &i_pdpt, &i_pd, &i_pt);
 
-    uint64_t entry = ((uint64_t *)mm->pml4)[i_pml4];
-    if (!(entry & PAGE_FLAG_PRESENT)) return;
-    uint64_t *pdpt_table = (uint64_t *)phys_to_virt(entry & PHYSADDR_MASK);
+    pte_t entry = mm->pml4[i_pml4];
+    if (!pte_present(entry)) return;
+    entry = pte_to_table(entry)[i_pdpt]; // now entry = pdpt_entry
 
-    entry = pdpt_table[i_pdpt];
-    if (!(entry & PAGE_FLAG_PRESENT)) return;
-    uint64_t *pd_table = (uint64_t *)phys_to_virt(entry & PHYSADDR_MASK);
+    if (!pte_present(entry)) return;
+    entry = pte_to_table(entry)[i_pd]; // now entry = pd_entry
 
-    entry = pd_table[i_pd];
-    if (!(entry & PAGE_FLAG_PRESENT)) return;
-    uint64_t *pt_table = (uint64_t *)phys_to_virt(entry & PHYSADDR_MASK);
-
-    pt_table[i_pt] = 0;
+    if (!pte_present(entry)) return;
+    pte_to_table(entry)[i_pt] = 0;
 }
 
 // Frees the frames mapped in [start, failed) and unmaps them. Caller must hold write on mm->lock. Pages were never used
 // so no TLB flush needed.
 static void cleanup_frames(ptr_t start, ptr_t failed, mm_t *mm) {
     for (ptr_t v = start; v < failed; v += PAGE_LEN) {
-        physptr_t phys = get_physaddr((uint64_t)v, mm);
+        physptr_t phys = get_physaddr(v, mm);
         if (phys) {
-            phys_mem_unref_frame(phys_addr_to_frame_struct(phys));
+            phys_mem_unref_frame(phys_to_frame(phys));
         }
         _clear_pte_nolock(v, mm);
     }
@@ -262,9 +265,9 @@ cleanup:
 void vm_destroy_area(vm_area_t *vma) {
     if (!(vma->flags & VMA_NON_ANON)) {
         for (ptr_t v = vma->start; v < vma->end; v += PAGE_LEN) {
-            physptr_t phys = get_physaddr((uint64_t)v, vma->mm);
+            physptr_t phys = get_physaddr(v, vma->mm);
             if (phys) {
-                phys_mem_unref_frame(phys_addr_to_frame_struct(phys));
+                phys_mem_unref_frame(phys_to_frame(phys));
             }
         }
     }
@@ -272,9 +275,9 @@ void vm_destroy_area(vm_area_t *vma) {
     fsa_free(&_vma_fsa, vma);
 }
 
-static bool page_table_reap_if_empty(uint64_t *table) {
+static bool page_table_reap_if_empty(pte_t *table) {
     for (int i = 0; i < 512; i++) {
-        if (table[i] & PAGE_FLAG_PRESENT) return false;
+        if (pte_present(table[i])) return false;
     }
 
     return true;
@@ -289,43 +292,40 @@ void vmfree(vm_area_t *vma, mm_t *mm) {
     }
 
     uint32_t i_pml4, i_pdpt, i_pd, i_pt;
-    uint64_t *pdpt_table, *pd_table, *pt_table;
+    pte_t *pdpt_table, *pd_table, *pt_table;
 
     bool should_unref = !(vma->flags & VMA_NON_ANON);
 
     for (ptr_t v = vma->start; v < vma->end; v += PAGE_LEN) {
-        uint64_t phys = get_physaddr((uint64_t)v, mm);
+        physptr_t phys = get_physaddr(v, mm);
 
         if (!phys) {
             kout(KERNEL_PANIC, "free_virtual_memory(): couldn't get mapping for virt %p (mm %p)\n", v, mm);
         }
 
-        if (should_unref) phys_mem_unref_frame(phys_addr_to_frame_struct(phys));
+        if (should_unref) phys_mem_unref_frame(phys_to_frame(phys));
 
-        addr_split((uint64_t)v, &i_pml4, &i_pdpt, &i_pd, &i_pt);
+        addr_split(v, &i_pml4, &i_pdpt, &i_pd, &i_pt);
 
         // Search for a page directory pointer table; create if not found
-        if (!(((uint64_t *)mm->pml4)[i_pml4] & PAGE_FLAG_PRESENT)) {
+        if (!pte_present(mm->pml4[i_pml4])) {
             panic("free_virtual_memory(): missing pml4_table entry!\n");
         } else {
-            // Retrieve the page directory pointer table, making sure to discard unnecessary bits.
-            pdpt_table = (uint64_t *)phys_to_virt((uint64_t)((uint64_t *)mm->pml4)[i_pml4] & PHYSADDR_MASK);
+            pdpt_table = pte_to_table(mm->pml4[i_pml4]);
         }
 
         // Search for a page directory table; create if not found
-        if (!(pdpt_table[i_pdpt] & PAGE_FLAG_PRESENT)) {
+        if (!pte_present(pdpt_table[i_pdpt])) {
             panic("free_virtual_memory(): missing pdpt_table entry!\n");
         } else {
-            // Retrieve the page directory table, making sure to discard unnecessary bits
-            pd_table = (uint64_t *)phys_to_virt((uint64_t)pdpt_table[i_pdpt] & PHYSADDR_MASK);
+            pd_table = pte_to_table(pdpt_table[i_pdpt]);
         }
 
         // Search for a page table; create if not found
-        if (!(pd_table[i_pd] & PAGE_FLAG_PRESENT)) {
+        if (!pte_present(pd_table[i_pd])) {
             panic("free_virtual_memory(): missing pd_table entry!\n");
         } else {
-            // Retrieve the page table, making sure to discard unnecessary bits
-            pt_table = (uint64_t *)phys_to_virt((uint64_t)pd_table[i_pd] & PHYSADDR_MASK);
+            pt_table = pte_to_table(pd_table[i_pd]);
         }
 
         pt_table[i_pt] = 0ULL;
@@ -381,7 +381,6 @@ void flush_tlb_range(ptr_t start, ptr_t end, mm_t *mm) {
     flush_tlb_all();
 }
 
-// TODO: VERY IMPORTANT: handle OOM errors on alloc_paging_node()
 // The alloc func should return a kernel-mapped pointer
 int vmmap(physptr_t phys_start, void *virt_start, size_t len, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm) {
     rwsem_acquire_write(&mm->lock);
@@ -401,8 +400,8 @@ int vmmap(physptr_t phys_start, void *virt_start, size_t len, vma_flags_t reques
     // The entire area is clear
     // Map as many pages as needed to fill the range
     for (ptr_t v = start; v < end; v += PAGE_LEN) {
-        uint64_t phys = phys_start + v - start;
-        res           = map_page(phys, v, pt_flags, page_flags, false, mm, NULL);
+        physptr_t phys = phys_start + v - start;
+        res            = map_page(phys, v, pt_flags, page_flags, false, mm, NULL);
         if (!res) continue;
 
         kout(KERNEL_WARN, "vmmap(): map_page() failure (OOM?)\n");
@@ -473,7 +472,7 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
                 panic("vma_clone_nolock(): vma not fully mapped at %p!\n", pos);
             }
 
-            memcpy((void *)phys_to_virt(phys), (void *)phys_to_virt(old_phys), PAGE_LEN);
+            memcpy(phys_to_virt(phys), phys_to_virt(old_phys), PAGE_LEN);
         }
     }
 
@@ -485,39 +484,36 @@ cleanup:
     return res;
 }
 
-physptr_t get_physaddr(uint64_t virt, mm_t *mm) {
+physptr_t get_physaddr(ptr_t virt, mm_t *mm) {
     uint32_t pml4_index, pdpt_index, pd_index, pt_index;
 
     addr_split(virt, &pml4_index, &pdpt_index, &pd_index, &pt_index);
 
-    dir_entry_t pml4_entry = mm->pml4->entries[pml4_index];
+    pte_t pml4_entry = mm->pml4[pml4_index];
 
-    if (!pml4_entry.present) return 0;
+    if (!pte_present(pml4_entry)) return 0;
 
-    pdpt_t *pdpt_table     = (pdpt_t *)phys_to_virt(pml4_entry.base_addr << 12);
-    dir_entry_t pdpt_entry = pdpt_table->entries[pdpt_index];
+    pte_t pdpt_entry = pte_to_table(pml4_entry)[pdpt_index];
 
-    if (!pdpt_entry.present) return 0;
-    if (pdpt_entry.ps) // 1 GiB page
-        return (((uint64_t)pdpt_entry.base_addr << 12) & 0x000FFFFFC0000000ULL) + (virt & 0x3FFFFFFFULL);
+    if (!pte_present(pdpt_entry)) return 0;
+    if (pdpt_entry & PAGE_FLAG_PS) // 1 GiB page
+        return (pte_to_phys(pdpt_entry) & 0x000FFFFFC0000000ULL) + (virt & 0x3FFFFFFFULL);
 
-    pd_t *pd_table       = (pd_t *)phys_to_virt(pdpt_entry.base_addr << 12);
-    dir_entry_t pd_entry = pd_table->entries[pd_index];
+    pte_t pd_entry = pte_to_table(pdpt_entry)[pd_index];
 
-    if (!pd_entry.present) return 0;
-    if (pd_entry.ps) // 2 MiB page
-        return (((uint64_t)pd_entry.base_addr << 12) & 0x000FFFFFFFE00000ULL) + (virt & 0x1FFFFFULL);
+    if (!pte_present(pd_entry)) return 0;
+    if (pd_entry & PAGE_FLAG_PS) // 2 MiB page
+        return (pte_to_phys(pd_entry) & 0x000FFFFFFFE00000ULL) + (virt & 0x1FFFFFULL);
 
-    pt_t *pt_table = (pt_t *)phys_to_virt(pd_entry.base_addr << 12);
-    page_t page    = pt_table->pages[pt_index];
+    pte_t pte = pte_to_table(pd_entry)[pt_index];
 
-    if (!page.present) return 0;
+    if (!pte_present(pte)) return 0;
 
-    return (page.frame << 12) + (virt & 0xFFF);
+    return (pte_to_phys(pte)) + (virt & 0xFFF);
 }
 
-uint32_t get_physaddr32(uint64_t virt, mm_t *mm) {
-    uint64_t phys = get_physaddr(virt, mm);
+uint32_t get_physaddr32(ptr_t virt, mm_t *mm) {
+    physptr_t phys = get_physaddr(virt, mm);
 
     if (phys >> 32) {
         printf("WARNING: get_physaddr32() called, but resulting physaddr is >32bit\n");

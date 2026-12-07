@@ -197,9 +197,6 @@ void kmain(void) {
     fb_bytes_per_pixel = (int)((framebuffer->bpp + 7) / 8);
     kout(KERNEL_INFO, "Framebuffer: %p\n", framebuffer->address);
 
-    // map_virtual_memory(virt_to_phys((uint64_t)fb), fb_height * fb_scanline, PAGE_FLAG_PRESENT | PAGE_FLAG_WRITE,
-    // kernel_pml4);
-
     init_memory_manager();
     // Ensure lock functions see a (non-switchable) thread context
     populate_ktask(kernel_mm);

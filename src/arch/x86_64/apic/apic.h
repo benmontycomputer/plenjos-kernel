@@ -18,7 +18,7 @@
 
 #define LAPIC_ID_REG 0x20
 
-extern uint64_t LAPIC_BASE;
+extern volatile uint8_t *LAPIC_BASE;
 
 void cpu_set_apic_base(uint64_t apic);
 void enable_apic(void);

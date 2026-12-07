@@ -50,9 +50,9 @@ void *find_acpi_table(const char *sig) {
         ACPISDTHeader_t *h;
 
         if (xsdt_global) {
-            h = (ACPISDTHeader_t *)phys_to_virt((uint64_t)xsdt_global->PointerToOtherSDT[i]);
+            h = phys_to_virt(xsdt_global->PointerToOtherSDT[i]);
         } else {
-            h = (ACPISDTHeader_t *)phys_to_virt((uint64_t)rsdt_global->PointerToOtherSDT[i]);
+            h = phys_to_virt(rsdt_global->PointerToOtherSDT[i]);
         }
 
         if (strncmp(h->Signature, sig, 4) == 0) return (void *)h;
@@ -63,14 +63,13 @@ void *find_acpi_table(const char *sig) {
 
 // bool use_xsdt = false;
 
-static uint64_t acpi_map_table_mem(uint64_t phys, size_t size) {
+static void *acpi_map_table_mem(physptr_t phys, size_t size) {
     uint64_t offset = phys & 0xFFF;
 
-    // TODO: VMEM: strong uncacheable?
-    // map_virtual_memory(phys - offset, (uint64_t)size + offset, PAGE_FLAG_PRESENT | PAGE_FLAG_WRITE, kernel_pml4);
-    if (!vmlookup((void *)phys_to_virt(phys - offset), kernel_mm)) {
+    if (!vmlookup(phys_to_virt(phys - offset), kernel_mm)) {
         int res;
-        if ((res = vmmap((physptr_t)phys - offset, (void *)phys_to_virt(phys - offset), size + offset, VMA_RW, NULL, kernel_mm))) {
+        // ACPI tables don't need to be strong uncacheable
+        if ((res = vmmap(phys - offset, phys_to_virt(phys - offset), size + offset, VMA_RW, NULL, kernel_mm))) {
             panic("acpi_map_table_mem(): vmmap failed with error %d!\n", res);
         }
     }
@@ -87,18 +86,18 @@ void acpi_init() {
 
     // if (rsdp->revision == 2) use_xsdt = true;
 
-    rsdp = (RSDP_t *)acpi_map_table_mem((uint64_t)rsdp_resp->address, sizeof(XSDT_t));
+    rsdp = acpi_map_table_mem(rsdp_resp->address, sizeof(XSDT_t));
 
     if (rsdp->revision > 0) {
         rsdp_extended = (RSDP_EXTENDED_t *)rsdp;
 
-        xsdt_global = (XSDT_t *)acpi_map_table_mem(rsdp_extended->xsdt_addr, sizeof(XSDT_t));
+        xsdt_global = acpi_map_table_mem(rsdp_extended->xsdt_addr, sizeof(XSDT_t));
 
         if (!checksum_sdt(&(xsdt_global->h))) {
             panic("\nCorrupted xsdt table. Halt!\n");
         }
     } else {
-        rsdt_global = (RSDT_t *)acpi_map_table_mem((uint64_t)rsdp->rsdt_addr, sizeof(RSDT_t));
+        rsdt_global = acpi_map_table_mem(rsdp->rsdt_addr, sizeof(RSDT_t));
 
         if (!checksum_sdt(&(rsdt_global->h))) {
             panic("\nCorrupted rsdt table. Halt!\n");
@@ -112,11 +111,9 @@ void acpi_init() {
     for (int i = 0; i < entries; i++) {
         ACPISDTHeader_t *h;
         if (xsdt_global) {
-            h = (ACPISDTHeader_t *)acpi_map_table_mem((uint64_t)xsdt_global->PointerToOtherSDT[i],
-                                                      sizeof(ACPISDTHeader_t));
+            h = acpi_map_table_mem(xsdt_global->PointerToOtherSDT[i], sizeof(ACPISDTHeader_t));
         } else {
-            h = (ACPISDTHeader_t *)acpi_map_table_mem((uint64_t)rsdt_global->PointerToOtherSDT[i],
-                                                      sizeof(ACPISDTHeader_t));
+            h = acpi_map_table_mem(rsdt_global->PointerToOtherSDT[i], sizeof(ACPISDTHeader_t));
         }
 
         if (!checksum_sdt(h)) {
@@ -134,11 +131,9 @@ void acpi_init() {
 
     // Map the memory for the local apic (each cpu has one, but the address is the same)
     kout(KERNEL_INFO, "lapic addr: %p\n\n", madt_header_global->lapic_address);
-    // TODO: VMEM
-    // map_virtual_memory(madt_header_global->lapic_address, 4096, PAGE_FLAG_PRESENT | PAGE_FLAG_WRITE, kernel_pml4);
     LAPIC_BASE = phys_to_virt(madt_header_global->lapic_address);
-    // TODO: strong uncacheable?
-    int res = vmmap(madt_header_global->lapic_address, (void *)LAPIC_BASE, PAGE_LEN, VMA_RW, NULL, kernel_mm);
+    int res    = vmmap(madt_header_global->lapic_address, (void *)LAPIC_BASE, PAGE_LEN, VMA_RW | VMA_UC_STRONG, NULL,
+                       kernel_mm);
     if (res) {
         panic("acpi_init(): vmmap failed with res %d!\n", res);
     }

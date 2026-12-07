@@ -63,11 +63,11 @@ void parse_memmap_limine(struct limine_memmap_response *memmap_response) {
 
         if (type == LIMINE_MEMMAP_USABLE) {
             if (length >= (phys_mem_frame_map_size + PAGE_LEN)) {
-                phys_mem_frame_map = (phys_mem_free_frame_t *)phys_to_virt(base);
+                phys_mem_frame_map = phys_to_virt(base);
                 memset(phys_mem_frame_map, 0, phys_mem_frame_map_size);
 
-                phys_mem_free_frame_t *frame = phys_addr_to_frame_struct(base);
-                phys_mem_free_frame_t *end   = phys_addr_to_frame_struct(base + phys_mem_frame_map_size);
+                phys_mem_free_frame_t *frame = phys_to_frame(base);
+                phys_mem_free_frame_t *end   = phys_to_frame(base + phys_mem_frame_map_size);
                 while (frame < end) {
                     frame->flags = FRAME_FLAG_USABLE | 0x1;
                     frame++;
@@ -96,8 +96,8 @@ void parse_memmap_limine(struct limine_memmap_response *memmap_response) {
             // TODO: why do we stop one short?
             // Also, (base ? base : PAGE_LEN) will keep frame 0 from being put into the free frame list, as we use it as
             // a NULL-like value throughout the kernel.
-            phys_mem_free_frame_t *frame = phys_addr_to_frame_struct(base ? base : PAGE_LEN);
-            phys_mem_free_frame_t *end   = phys_addr_to_frame_struct(base + length) - 1;
+            phys_mem_free_frame_t *frame = phys_to_frame(base ? base : PAGE_LEN);
+            phys_mem_free_frame_t *end   = phys_to_frame(base + length) - 1;
             while (frame < end) {
                 if (frame->flags == 0) {
                     frame->flags = FRAME_FLAG_USABLE;

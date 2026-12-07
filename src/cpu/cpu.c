@@ -31,7 +31,7 @@ volatile uint64_t gs_bases[MAX_CORES]         = { 0 };
 volatile bool smp_loaded = false;
 
 static gsbase_t *new_kernel_gs_base(uint32_t processor_id) {
-    gsbase_t *base = (gsbase_t *)phys_to_virt(find_next_free_frame());
+    gsbase_t *base = phys_to_virt(find_next_free_frame());
     memset(base, 0, PAGE_LEN);
 
     base->proc = (uint64_t)NULL;
