@@ -25,21 +25,17 @@ int copy_to_user_buf(void *dest, const void *src, size_t count, bool override_wr
 
         vm_area_t *vma = vmlookup((void *)addr, mm);
         if (!vma) {
-            printf("copy_to_user_buf(): page not mapped at addr %p\n", addr);
             return -EFAULT;
         }
         if (!(vma->flags & VMA_USER)) {
-            printf("copy_to_user_buf(): permission denied (not user accessible) at addr %p\n", addr);
             return -EFAULT;
         }
         if (!(vma->flags & VMA_RW) && !override_write_check) {
-            printf("copy_to_user_buf(): permission denied (not writeable) at addr %p\n", addr);
             return -EFAULT;
         }
 
         physptr_t phys = get_physaddr(addr, mm);
         if (!phys) {
-            printf("copy_to_user_buf(): page not mapped at addr %p\n", addr);
             return -EFAULT;
         }
         void *dest = (void *)phys_to_virt((uint64_t)phys);
@@ -74,17 +70,14 @@ int copy_to_kernel_buf(void *dest, const void *src, size_t count, mm_t *mm) {
 
         vm_area_t *vma = vmlookup((void *)addr, mm);
         if (!vma) {
-            printf("copy_to_kernel_buf(): page not mapped at addr %p\n", addr);
             return -EFAULT;
         }
         if (!(vma->flags & VMA_USER)) {
-            printf("copy_to_kernel_buf(): permission denied (not user accessible) at addr %p\n", addr);
             return -EFAULT;
         }
 
         physptr_t phys = get_physaddr(addr, mm);
         if (!phys) {
-            printf("copy_to_kernel_buf(): page not mapped at addr %p\n", addr);
             return -EFAULT;
         }
         void *src = (void *)phys_to_virt((uint64_t)phys);
@@ -146,13 +139,11 @@ int handle_string_arg(uint64_t user_ptr, const char **out, mm_t *mm) {
     *out = NULL;
 
     if (user_ptr == 0) {
-        printf("handle_string_arg: null pointer passed from userland\n");
         return -EFAULT;
     }
 
     ssize_t len = strnlen_user(mm, user_ptr, PATH_MAX);
     if (len < 0) {
-        printf("handle_string_arg: bad pointer passed from userland (errno %d)\n", (int)len);
         return (int)len;
     }
 

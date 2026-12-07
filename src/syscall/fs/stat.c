@@ -47,22 +47,18 @@ static int syscall_routine_stat(const char *restrict path, uint64_t out_stat_ptr
 
     res = handle_relative_path(path, task, path_abs);
     if (res < 0) {
-        printf("syscall_routine_stat: failed to handle relative path %s for task %s (tid %p), errno %d\n", path,
-               task->name, task->tid, res);
         goto cleanup;
     }
 
     // No permissions needed on the file itself; we just need to be able to reach it.
     res = vfs_openat(NULL, path_abs, 0, 0, task->uid, &handle);
     if (res < 0) {
-        printf("syscall_routine_stat: vfs_open failed for path %s for task %s (tid %p), errno %d\n", path_abs,
-               task->name, task->tid, res);
         goto cleanup;
     }
 
     if (!handle || handle->backing_node == NULL) {
-        printf("syscall_routine_stat: vfs_handle is NULL or has no backing node for path %s for task %s (tid %p)\n",
-               path_abs, task->name, task->tid);
+        panic("syscall_routine_stat: vfs_handle is NULL or has no backing node for path %s for task %s (tid %p)\n",
+              path_abs, task->name, task->tid);
         res = -EIO;
         goto cleanup;
     }
@@ -80,7 +76,6 @@ static int syscall_routine_fstat(int fd, uint64_t out_stat_ptr, task_t *task, mm
 
     int res = syscall_fs_helper_get_handle_and_check_backing_node(fd, task, &handle);
     if (res < 0) {
-        printf("syscall_routine_fstat: failed to get handle with backing node\n");
         return res;
     }
 

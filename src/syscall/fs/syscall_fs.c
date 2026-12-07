@@ -23,7 +23,7 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
         }
         void *kbuf = kmalloc_heap((size_t)ARG3(regs));
         if (!kbuf) {
-            printf("syscall_routine: failed to allocate kernel buffer for write syscall of %p bytes\n",
+            printf("OOM: syscall_handle_fs_call: failed to allocate kernel buffer for write syscall of %p bytes\n",
                    (size_t)ARG3(regs));
             regs->rax = (uint64_t)-ENOMEM;
             break;
@@ -31,8 +31,6 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
 
         int check = copy_to_kernel_buf(kbuf, (void *)ARG2(regs), (size_t)ARG3(regs), mm);
         if (check < 0) {
-            printf("syscall_routine: failed to copy data from user buffer %p for task %s (tid %p), errno %d\n",
-                   (void *)ARG2(regs), task->name, task->tid, check);
             kfree_heap(kbuf);
             regs->rax = (uint64_t)check;
             break;

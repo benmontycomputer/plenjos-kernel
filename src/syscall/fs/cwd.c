@@ -14,8 +14,6 @@ int syscall_routine_chdir(const char *restrict path, task_t *task) {
 
     res = handle_relative_path(path, task, path_abs);
     if (res < 0) {
-        printf("syscall_routine_chdir: failed to handle relative path %s for task %s (tid %p), errno %d\n", path,
-               task->name, task->tid, res);
         kfree_heap(path_abs);
         return res;
     }
@@ -50,8 +48,6 @@ ssize_t syscall_routine_getcwd(uint64_t out_buf_ptr, ssize_t size, task_t *task,
 
     res = (ssize_t)copy_to_user_buf((void *)out_buf_ptr, task->cwd, cwd_len + 1, false, mm);
     if (res < 0) {
-        printf("syscall_routine_getcwd: failed to copy cwd to user buffer %p for task %s (tid %p), errno %d\n",
-               (void *)out_buf_ptr, task->name, task->tid, res);
         return res;
     }
 
