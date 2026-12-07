@@ -1,8 +1,8 @@
 #ifndef _KERNEL_KMALLOC_H
 #define _KERNEL_KMALLOC_H
 
-#include <stdint.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 // void *kmalloc(uint64_t size);
 

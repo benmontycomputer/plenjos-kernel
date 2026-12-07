@@ -3,7 +3,7 @@
 #include "stdint.h"
 #include "kernel.h"
 
-#include "memory/mm.h"
+#include "mm/mm.h"
 
 #include "lib/stdio.h"
 

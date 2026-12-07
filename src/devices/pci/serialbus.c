@@ -3,7 +3,7 @@
 #ifdef __KERNEL_SUPPORT_DEV_PCI
 
 # include "lib/stdio.h"
-# include "memory/kmalloc.h"
+# include "lib/kmalloc.h"
 
 # ifdef __KERNEL_SUPPORT_DEV_USB
 #  ifdef __KERNEL_SUPPORT_DEV_USB_HOST_UHCI

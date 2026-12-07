@@ -1,14 +1,11 @@
-#include "memory/vmdump.h"
+#include "mm/vmdump.h"
 
 #include "arch/x86_64/apic/apic.h"
 #include "arch/x86_64/apic/ioapic.h"
 #include "kernel.h"
 #include "lib/stdio.h"
-#include "memory/detect.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 
-#include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
 
 extern char __kernel_start[];
@@ -30,11 +27,11 @@ extern char __kernel_end[];
 #define TSS_REGION_BASE 0xFFFF8E0000000000ULL
 
 // Key bits describing a run of pages that can be merged
-#define K_W   0x01u
-#define K_U   0x02u
-#define K_NX  0x04u
-#define K_PWT 0x08u
-#define K_PCD 0x10u
+#define K_W        0x01u
+#define K_U        0x02u
+#define K_NX       0x04u
+#define K_PWT      0x08u
+#define K_PCD      0x10u
 #define K_SZ_SHIFT 5 // 0 = 4 KiB, 1 = 2 MiB, 2 = 1 GiB
 
 static const char *const size_names[3] = { "4K", "2M", "1G" };
@@ -122,11 +119,11 @@ static void run_flush(struct vm_ctx *c) {
 static void emit_leaf(struct vm_ctx *c, uint64_t virt, uint32_t size_class, uint64_t phys, uint64_t entry,
                       struct vm_acc acc, bool kernel_half) {
     uint64_t size = size_bytes[size_class];
-    uint32_t key  = (acc.write ? K_W : 0) | (acc.user ? K_U : 0) | (acc.nx ? K_NX : 0)
-                   | ((entry & E_PWT) ? K_PWT : 0) | ((entry & E_PCD) ? K_PCD : 0) | (size_class << K_SZ_SHIFT);
+    uint32_t key  = (acc.write ? K_W : 0) | (acc.user ? K_U : 0) | (acc.nx ? K_NX : 0) | ((entry & E_PWT) ? K_PWT : 0)
+                    | ((entry & E_PCD) ? K_PCD : 0) | (size_class << K_SZ_SHIFT);
 
-    struct vm_totals *t = &c->tot[kernel_half ? 1 : 0];
-    t->bytes += size;
+    struct vm_totals *t  = &c->tot[kernel_half ? 1 : 0];
+    t->bytes            += size;
     t->pages[size_class]++;
     if (acc.write && !acc.nx) t->wx_bytes += size;
     if (acc.user) t->user_bytes += size;
@@ -216,7 +213,7 @@ void vm_dump(const char *label, pte_t *pml4, uint32_t halves) {
 
     // Large (~600 B) but only used at debug time, so keep it off the stack by making it static
     static struct vm_ctx ctx;
-    ctx = (struct vm_ctx) { 0 };
+    ctx        = (struct vm_ctx) { 0 };
     ctx.halves = halves;
 
     add_region(&ctx, "kernel image", (uint64_t)__kernel_start, (uint64_t)__kernel_end);

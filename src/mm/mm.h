@@ -1,16 +1,16 @@
 #pragma once
 
-#include "detect.h"
 #include "kernel.h"
 #include "lib/structures/list.h"
 #include "lib/structures/rbtree.h"
 #include "lib/sync.h"
+#include "limine.h"
 
 #include <stdint.h>
 
-#define _MM_CONSTANTS
-#include "constants.h"
-#undef _MM_CONSTANTS
+#define _MM_DEFS
+#include "defs.h"
+#undef _MM_DEFS
 
 /**
  * Basic paradigm for choosing between ptr_t, physptr_t, physptr32_t, and pointers as function args/return values:
@@ -20,19 +20,6 @@
  *    - NOTE: any functions taking in a user virtual address will also take a (mm_t *)
  *  - If the address is a physical address, use physptr_t (or physptr32_t if it needs to be <4G)
  */
-
-// prev_free and next_free are indices in the frame table
-struct phys_mem_free_frame {
-    frame_t prev_free : PHYS_FRAME_BITS;
-    frame_t next_free : PHYS_FRAME_BITS;
-
-    // most significant bit is usable; all others are refcnt
-    uint32_t flags : 24;
-} __attribute__((packed));
-typedef struct phys_mem_free_frame phys_mem_free_frame_t;
-
-extern phys_mem_free_frame_t *phys_mem_frame_map;
-extern phys_mem_free_frame_t *phys_mem_frame_map_next_free;
 
 static inline frame_t encode_struct_frame_ptr(phys_mem_free_frame_t *frame) {
     return ((ptr_t)frame - (ptr_t)phys_mem_frame_map) / sizeof(phys_mem_free_frame_t);
@@ -62,8 +49,6 @@ static inline phys_mem_free_frame_t *virt_to_frame(void *virt) {
     return phys_to_frame(virt_to_phys(virt));
 }
 
-typedef uint64_t pte_t;
-
 static inline bool pte_present(pte_t e) {
     return e & PAGE_FLAG_PRESENT;
 }
@@ -82,55 +67,6 @@ static inline phys_mem_free_frame_t *pte_to_frame(pte_t e) {
 static inline pte_t pte_make(physptr_t p, uint64_t flags) {
     return (p & PAGE_PHYS_MASK) | flags;
 }
-
-typedef uint8_t vma_flags_t;
-
-#define VMA_RW   0x01
-#define VMA_USER 0x02
-#define VMA_EXEC 0x04
-
-#define VMA_UC_STRONG 0x10
-#define VMA_NON_ANON  0x20 // If this is set, don't unref the frame on vmfree()
-
-// For vmalloc() only
-#define VMALLOC_ZERO  0x40 // Automatically set by memmap syscall
-#define VMALLOC_FIXED 0x80
-
-// Physical memory manager
-typedef struct kernel_memory_map {
-    size_t mem_entry_count;
-    struct limine_memmap_entry **mem_entries;
-} kernel_memory_map_t;
-
-typedef struct mm {
-    uint64_t cr3; // Must be first
-
-    pte_t *pml4;
-
-    atomic_int ref_cnt;
-    rwsem_t lock;
-
-    rbtree_t tree; // For userspace mappings only [0x0 - 0x00007FFFFFFFFFFF]
-} mm_t;
-
-typedef struct vm_area vm_area_t;
-
-struct vm_area {
-    rbnode_t node;
-
-    ptr_t start;
-    ptr_t end;
-
-    mm_t *mm;
-
-    vma_flags_t flags;
-
-    /**
-     * Got this idea from linux; this stores the largest gap of free virtual memory to the left of this area.
-     * This will either be the gap between this area and its left child or between
-     */
-    unsigned long largest_left_gap;
-};
 
 void init_memory_manager(void);
 
@@ -152,12 +88,14 @@ physptr32_t get_physaddr32(ptr_t virt, mm_t *mm);
 void free_user_page_table(pte_t *pml4);
 
 // Physical memory manager
-extern struct kernel_memory_map memmap;
 
 uint32_t phys_mem_ref_frame(phys_mem_free_frame_t *frame);
 uint32_t phys_mem_unref_frame(phys_mem_free_frame_t *frame);
 
 physptr_t find_next_free_frame(void);
+
+void parse_memmap_limine(struct limine_memmap_response *memmap_response);
+void detect_memory(struct limine_memmap_response *memmap_response);
 
 // Virtual memory manager
 

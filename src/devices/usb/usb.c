@@ -4,7 +4,7 @@
 
 # include "kernel.h"
 # include "lib/stdio.h"
-# include "memory/kmalloc.h"
+# include "lib/kmalloc.h"
 # include "plenjos/errno.h"
 
 # ifdef __KERNEL_SUPPORT_DEV_USB_DEVICE_HID

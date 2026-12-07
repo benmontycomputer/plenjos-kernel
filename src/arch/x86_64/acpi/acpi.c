@@ -4,7 +4,7 @@
 #include "kernel.h"
 #include "lib/stdio.h"
 #include "lib/string.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 
 #include <limine.h>
 #include <stdbool.h>

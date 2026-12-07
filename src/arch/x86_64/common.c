@@ -10,7 +10,7 @@
 #include "arch/x86_64/pic/pic.h"
 #include "cpu/cpu.h"
 #include "lib/stdio.h"
-#include "memory/detect.h"
+#include "mm/mm.h"
 #include "proc/scheduler.h"
 #include "timer/pit.h"
 

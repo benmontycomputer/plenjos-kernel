@@ -8,7 +8,7 @@
 #include "arch/x86_64/irq.h"
 #include "devices/io/ports.h"
 #include "lib/stdio.h"
-#include "memory/kmalloc.h"
+#include "lib/kmalloc.h"
 #include "timer.h"
 
 volatile uint64_t pit_count;

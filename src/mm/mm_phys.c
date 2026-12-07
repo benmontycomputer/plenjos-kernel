@@ -1,14 +1,11 @@
-#include "memory/detect.h"
-
 #include "kernel.h"
+#include "lib/lock.h"
 #include "lib/stdio.h"
-#include "memory/mm.h"
+#include "lib/kmalloc.h"
+#include "mm/mm.h"
 
-#include <limine.h>
-#include <limits.h>
-#include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
+
 
 __attribute__((used, section(".limine_requests"))) static volatile struct limine_paging_mode_request paging_mode_request
     = { .id = LIMINE_PAGING_MODE_REQUEST, .revision = 3 };
@@ -142,4 +139,89 @@ void detect_memory(struct limine_memmap_response *memmap_response) {
 
     TSS_STACK_ADDR         = 0xFFFF8E0000000000;
     KERNEL_HEAP_START_ADDR = 0xFFFFA00000000000;
+}
+
+// TODO: can we make parts of these frames atomic instead, allowing us to avoid locking the entire PMM?
+static mutex phys_mem_lock = MUTEX_INIT;
+
+// PMM doesn't need to be locked
+uint32_t phys_mem_ref_frame(phys_mem_free_frame_t *frame) {
+    uint32_t refcnt = (frame->flags & ~FRAME_FLAG_USABLE);
+
+    if (++refcnt >> 23) {
+        printf("Somehow the refcnt on frame %p will be too big. Panic!\n", frame);
+        panic("phys_mem_ref_frame: refcnt out of range!\n");
+    }
+
+    frame->flags &= FRAME_FLAG_USABLE;
+    frame->flags |= refcnt;
+
+    return refcnt;
+}
+
+// PMM doesn't need to be locked
+// TODO: add to free frame list
+uint32_t phys_mem_unref_frame(phys_mem_free_frame_t *frame) {
+    uint32_t refcnt = (frame->flags & ~FRAME_FLAG_USABLE);
+
+    if (refcnt == 0) {
+        kout(KERNEL_PANIC, "phys_mem_unref_frame(): frame at phys %p (frame %p) has no references\n", frame_to_phys(frame), frame);
+    }
+
+    return --(frame->flags);
+}
+
+phys_mem_free_frame_t *fm2 = NULL;
+
+physptr_t find_next_free_frame() {
+    mutex_lock(&phys_mem_lock);
+
+    phys_mem_free_frame_t *frame = phys_mem_frame_map_next_free;
+
+    if ((!frame) || frame >= (phys_mem_frame_map + phys_mem_frame_map_size)) {
+        printf("No free frames! Last one: %p.\n", fm2);
+        mutex_unlock(&phys_mem_lock);
+        return 0;
+        // hcf();
+    }
+    fm2 = frame;
+
+    if (!(frame->flags & FRAME_FLAG_USABLE)) {
+        printf("Unusable frame (virt address %p) listed in memory map. This is likely due to corruption. Halt!\n",
+               frame);
+        hcf();
+    }
+
+    if (frame->flags & ~FRAME_FLAG_USABLE) {
+        printf("The next free frame is already referenced! Halt!\n");
+        hcf();
+    }
+
+    phys_mem_ref_frame(frame);
+
+    phys_mem_frame_map_next_free = decode_struct_frame_ptr(frame->next_free);
+    if (!frame->next_free) {
+        phys_mem_frame_map_next_free = NULL;
+    }
+
+    // printf("%p -> %p -> %p\n", 0xFFFF800000000000, encode_struct_frame_ptr(0xFFFF800000000000),
+    // decode_struct_frame_ptr(encode_struct_frame_ptr(0xFFFF800000000000)));
+    // printf("frame %p, frame encoded %p, frame next %p, frame next decoded %p\n", frame,
+    // encode_struct_frame_ptr((uint64_t)frame), frame->next_free, decode_struct_frame_ptr((uint64_t)frame->next_free));
+    if (phys_mem_frame_map_next_free) phys_mem_frame_map_next_free->prev_free = 0;
+
+    if (frame->prev_free) {
+        kout(KERNEL_PANIC, "The first free frame has prev_free set. This shouldn't happen! Frame: %p, "
+               "prev: %p, undecoded prev %p, next %p, undecoded next %p\n",
+               frame, decode_struct_frame_ptr(frame->prev_free), frame->prev_free,
+               decode_struct_frame_ptr(frame->next_free), frame->next_free);
+    }
+
+    // These are kept at zero for non-free frames so we don't have to manage them.
+    frame->next_free = 0;
+    frame->prev_free = 0;
+
+    mutex_unlock(&phys_mem_lock);
+
+    return frame_to_phys(frame);
 }

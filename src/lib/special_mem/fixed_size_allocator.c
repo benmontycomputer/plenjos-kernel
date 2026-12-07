@@ -2,7 +2,7 @@
 
 #include "kernel.h"
 #include "lib/stdio.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 
 #define FREE_IND_MASK 0xFFF
 

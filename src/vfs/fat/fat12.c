@@ -1,8 +1,8 @@
 #include "fat12.h"
 
 #include "lib/stdio.h"
-#include "memory/kmalloc.h"
-#include "memory/mm.h"
+#include "lib/kmalloc.h"
+#include "mm/mm.h"
 #include "plenjos/errno.h"
 #include "vfs/fscache.h"
 #include "vfs/vfs.h"

@@ -3,7 +3,7 @@
 #include "drive.h"
 #include "lib/special_mem/fixed_size_allocator.h"
 #include "lib/stdio.h"
-#include "memory/kmalloc.h"
+#include "lib/kmalloc.h"
 #include "vfs/fat/exfat.h"
 #include "vfs/fat/fat.h"
 #include "vfs/fat/fat12.h"

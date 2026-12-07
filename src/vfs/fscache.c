@@ -5,7 +5,7 @@
 #include "lib/special_mem/fixed_size_allocator.h"
 #include "lib/stdio.h"
 #include "lib/string.h"
-#include "memory/kmalloc.h"
+#include "lib/kmalloc.h"
 #include "plenjos/errno.h"
 #include "vfs/vfs.h"
 

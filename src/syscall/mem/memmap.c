@@ -3,7 +3,7 @@
 #include "kernel.h"
 #include "lib/stdio.h"
 #include "lib/string.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 #include "plenjos/errno.h"
 #include "syscall/syscall_helpers.h"
 

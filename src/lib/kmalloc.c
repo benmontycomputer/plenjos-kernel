@@ -1,11 +1,10 @@
-#include "memory/kmalloc.h"
+#include "kmalloc.h"
 
 #include "arch/x86_64/common.h"
 #include "kernel.h"
 #include "lib/stdio.h"
 #include "lib/string.h"
-#include "memory/detect.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 
 #include <stdatomic.h>
 #include <stdbool.h>

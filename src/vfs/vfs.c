@@ -3,7 +3,7 @@
 #include "kernel.h" // for _KERNEL_FSCACHE_CHECK_LOCKS
 #include "lib/mode.h"
 #include "lib/stdio.h"
-#include "memory/kmalloc.h"
+#include "lib/kmalloc.h"
 #include "plenjos/errno.h"
 #include "plenjos/syscall.h"
 #include "vfs/kernelfs.h"

@@ -10,7 +10,7 @@
 # include "lib/stdio.h"
 # include "lib/string.h"
 # include "mbr.h"
-# include "memory/kmalloc.h"
+# include "lib/kmalloc.h"
 # include "timer/timer.h"
 
 # ifdef __KERNEL_SUPPORT_DEV_STORAGE_ATA

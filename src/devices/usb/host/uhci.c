@@ -8,8 +8,8 @@
 # include "devices/io/ports.h"
 # include "kernel.h"
 # include "lib/stdio.h"
-# include "memory/kmalloc.h"
-# include "memory/mm.h"
+# include "lib/kmalloc.h"
+# include "mm/mm.h"
 # include "timer/pit.h"
 # include "timer/timer.h"
 

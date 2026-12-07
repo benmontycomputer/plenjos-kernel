@@ -4,7 +4,7 @@
 #include "arch/x86_64/common.h"
 #include "devices/io/ports.h"
 #include "lib/stdio.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 
 #include <stdint.h>
 

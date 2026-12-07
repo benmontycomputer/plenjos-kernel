@@ -4,7 +4,7 @@
 #include "arch/x86_64/common.h"
 #include "lib/stdio.h"
 #include "lib/sync.h"
-#include "memory/kmalloc.h"
+#include "lib/kmalloc.h"
 #include "pit.h"
 
 mutex ktimer_head_lock     = MUTEX_INIT;

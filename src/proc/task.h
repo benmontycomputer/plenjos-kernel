@@ -3,7 +3,7 @@
 #include "kernel.h"
 #include "lib/structures/rbtree.h"
 #include "lib/sync.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 #include "vfs/vfs.h"
 
 #include <stddef.h>

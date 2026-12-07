@@ -5,7 +5,7 @@
 #include "arch/x86_64/irq.h"
 #include "kernel.h"
 #include "lib/stdio.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 #include "proc/scheduler.h"
 
 #include <stdarg.h>

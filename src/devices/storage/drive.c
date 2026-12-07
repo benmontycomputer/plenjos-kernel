@@ -4,7 +4,7 @@
 #include "lib/stdio.h"
 #include "lib/string.h"
 #include "mbr.h"
-#include "memory/kmalloc.h"
+#include "lib/kmalloc.h"
 #include "plenjos/errno.h"
 #include "plenjos/sysmacros.h"
 #include "vfs/fscache.h"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "memory/mm.h"
+#include "mm/mm.h"
 #include "plenjos/syscall.h"
 
 void *syscall_routine_memmap(void *addr, size_t length, syscall_memmap_flags_t flags, mm_t *mm);

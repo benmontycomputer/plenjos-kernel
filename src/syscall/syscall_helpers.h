@@ -1,7 +1,7 @@
 #pragma once
 
 #include "kernel.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 #include "plenjos/limits.h"
 #include "proc/task.h"
 

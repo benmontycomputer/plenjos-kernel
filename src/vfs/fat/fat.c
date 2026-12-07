@@ -2,7 +2,7 @@
 
 #include "devices/storage/drive.h"
 #include "lib/stdio.h"
-#include "memory/kmalloc.h"
+#include "lib/kmalloc.h"
 #include "vfs/fscommon.h"
 
 #include <stddef.h>

@@ -1,6 +1,6 @@
 #include "lib/special_mem/fixed_size_allocator.h"
 #include "lib/stdio.h"
-#include "memory/kmalloc.h"
+#include "lib/kmalloc.h"
 #include "task.h"
 #include "vfs/fscache.h"
 

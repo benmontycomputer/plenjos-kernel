@@ -2,7 +2,7 @@
 
 #include "lib/stdio.h"
 #include "lib/string.h"
-#include "memory/kmalloc.h"
+#include "lib/kmalloc.h"
 #include "timer/timer.h"
 #include "vfs/fscache.h"
 

@@ -1,11 +1,10 @@
 // partially adapted from KeblaOS
 
-#include "memory/mm.h"
+#include "mm/mm.h"
 
 #include "kernel.h"
 #include "lib/special_mem/fixed_size_allocator.h"
 #include "lib/stdio.h"
-#include "memory/detect.h"
 
 #include <limine.h>
 

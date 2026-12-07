@@ -4,7 +4,7 @@
 
 # include "kernel.h"
 # include "lib/stdio.h"
-# include "memory/kmalloc.h"
+# include "lib/kmalloc.h"
 
 static bool usbhid_iface_driver_initialized            = 0;
 static struct usb_interface_driver usbhid_iface_driver = { 0 };

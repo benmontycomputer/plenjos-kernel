@@ -6,7 +6,7 @@
 #include "cpu/cpu.h"
 #include "kernel.h"
 #include "lib/stdio.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 
 #include <stdatomic.h>
 #include <stdint.h>

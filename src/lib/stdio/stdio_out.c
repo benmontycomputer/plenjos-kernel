@@ -4,7 +4,7 @@
 #include "lib/lock.h"
 #include "lib/serial.h"
 #include "lib/stdio.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 
 #include <stdarg.h>
 #include <stdbool.h>

@@ -6,7 +6,7 @@
 # include "kernel.h"
 # include "lib/stdio.h"
 # include "lib/string.h"
-# include "memory/kmalloc.h"
+# include "lib/kmalloc.h"
 # include "plenjos/errno.h"
 # include "vfs/kernelfs.h"
 # include "vfs/vfs.h"

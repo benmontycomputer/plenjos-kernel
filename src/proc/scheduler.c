@@ -8,7 +8,7 @@
 #include "cpu/cpu.h"
 #include "lib/special_mem/fixed_size_allocator.h"
 #include "lib/stdio.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 #include "proc/task.h"
 #include "syscall/syscall.h"
 #include "timer/pit.h"

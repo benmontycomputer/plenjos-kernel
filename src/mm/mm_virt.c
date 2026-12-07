@@ -3,8 +3,7 @@
 #include "cpu/cpu.h"
 #include "lib/special_mem/fixed_size_allocator.h"
 #include "lib/stdio.h"
-#include "memory/detect.h"
-#include "memory/mm.h"
+#include "mm/mm.h"
 
 #include <stdint.h>
 

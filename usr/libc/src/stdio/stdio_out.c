@@ -6,8 +6,6 @@
 #include <stdarg.h>
 #include <stdbool.h>
 
-// #include "memory/mm.h"
-
 FILE *stderr = NULL;
 FILE *stdout = NULL;
 

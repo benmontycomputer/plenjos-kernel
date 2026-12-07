@@ -1,5 +1,5 @@
 #include "lib/stdio.h"
-#include "memory/kmalloc.h"
+#include "lib/kmalloc.h"
 #include "plenjos/errno.h"
 #include "syscall/fs/syscall_fs.h"
 #include "syscall/syscall_helpers.h"
