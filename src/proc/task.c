@@ -60,9 +60,9 @@ static void unlock_tasklist() {
     irq_restore(tasklist_int);
 }
 
-task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *handles) {
-    if (!mm || !handles) {
-        kout(KERNEL_PANIC, "create_task(): mm (%p) or handles (%p) was NULL!\n", mm, handles);
+task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *handles, task_shm_t *shm) {
+    if (!mm || !handles || !shm) {
+        kout(KERNEL_PANIC, "create_task(): mm (%p) or handles (%p) or shm (%p) was NULL!\n", mm, handles, shm);
     }
 
     if (!tid_tree.cmp) {
@@ -124,6 +124,7 @@ task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *
     task->mm        = mm;
     task->mm_to_use = mm;
     task->handles   = handles;
+    task->shm       = shm;
 
     lock_tasklist();
     if (parent) {
@@ -141,10 +142,7 @@ task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *
     return task;
 }
 
-// Moves all of a task's children, regardless of status, to init
-static void reparent_children(task_t *task) {
-    lock_tasklist();
-
+static void reparent_children_nolock(task_t *task) {
     while (task->children) {
         task_t *child  = task->children;
         task->children = child->sibling;
@@ -153,18 +151,25 @@ static void reparent_children(task_t *task) {
         child->sibling      = init_task->children;
         init_task->children = child;
     }
+}
 
+// Moves all of a task's children, regardless of status, to init
+static void reparent_children(task_t *task) {
+    lock_tasklist();
+    reparent_children_nolock(task);
     unlock_tasklist();
 }
 
-void task_exit(task_t *task) {
+static void _task_exit(task_t *task, bool skip_tasklist_lock) {
     if (!task) return;
+
+    kout(KERNEL_INFO, "killing tid %d (name %s)\n", task->tid, task->name);
 
     if (task->tid <= 1) {
         kout(KERNEL_PANIC, "\n\n[ FATAL ERROR: task_exit called on tid %d! ]\n", (int)task->tid);
     }
 
-    reparent_children(task);
+    skip_tasklist_lock ? reparent_children_nolock(task) : reparent_children(task);
 
     // This core's current[] entry can't change under us
     bool is_self = task == current[get_curr_core()];
@@ -181,10 +186,34 @@ void task_exit(task_t *task) {
 
     task_handles_unref(task->handles);
 
+    task_shm_unref(task->shm);
+
     // If the task was on this core, kill it at the very end
     if (is_self) kill_task(task);
 
     wq_signal(&task->exit_wq, task->status |= TASK_STATUS_EXITED, true);
+}
+
+void task_exit(task_t *task) {
+    _task_exit(task, false);
+}
+
+// TODO: IMPORTANT: POSIX: exit the task group and not task's children
+static void task_exit_group_nolock(task_t *task) {
+    task_t *child = task->children;
+    while (child) {
+        task_exit_group_nolock(child); // Will remove itself from the list
+        child = child->sibling;
+    }
+
+    _task_exit(task, true);
+}
+
+// TODO: IMPORTANT: POSIX: exit the task group and not task's children
+void task_exit_group(task_t *task) {
+    lock_tasklist();
+    task_exit_group_nolock(task);
+    unlock_tasklist();
 }
 
 static void task_reap_finish(task_t *task) {
@@ -533,19 +562,25 @@ void task_fork(task_t *task, registers_t *regs) {
 
     mm_t *new_mm                = mm_clone(task->mm);
     task_handles_t *new_handles = task_handles_clone(task->handles);
+    task_shm_t *new_shm         = task_shm_new();
 
-    if (!new_mm || !new_handles) {
+    if (!new_mm || !new_handles || !new_shm) {
         if (new_mm) mm_unref(new_mm);
         if (new_handles) task_handles_unref(new_handles);
+        if (new_shm) task_shm_unref(new_shm);
 
         regs->rax = -ENOMEM;
         return;
     }
 
-    task_t *new_task = create_task(task->name, task, new_mm, new_handles);
+    task_t *new_task = create_task(task->name, task, new_mm, new_handles, new_shm);
     if (!new_task) {
         mm_unref(new_mm);
         task_handles_unref(new_handles);
+        task_shm_unref(new_shm);
+
+        regs->rax = -ENOMEM;
+        return;
     }
 
     // Point to the bottom of the regs struct in the stack; equivalent to (uint64_t)kstack_top - sizeof(registers_t)

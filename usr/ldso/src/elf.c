@@ -341,6 +341,10 @@ int parse_dynamic_section(struct elf_object *obj) {
 
 done_parsing:
 
+    if (obj->relaent == 0) {
+        obj->relaent = sizeof(ELF_rela_t); // DT_RELAENT is absent if there's no DT_RELA
+    }
+
     // Go over this again to parse DT_NEEDED
     for (size_t i = 0; i < obj->dynamic_count; i++) {
         ELF_dyn_t *d = &dynamic[i];

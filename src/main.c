@@ -3,13 +3,14 @@
 #include "devices/manager.h"
 #include "exec/elf.h"
 #include "kernel.h"
+#include "lib/kmalloc.h"
 #include "lib/serial.h"
 #include "lib/stdio.h"
 #include "lib/string.h"
-#include "lib/kmalloc.h"
 #include "mm/mm.h"
 #include "mm/vmdump.h"
 #include "proc/scheduler.h"
+#include "proc/shm.h"
 #include "proc/task.h"
 #include "syscall/syscall.h"
 #include "timer/pit.h"
@@ -206,6 +207,7 @@ void kmain(void) {
 #endif
 
     init_kernel_heap();
+    shm_init();
 
     if (!executable_addr_request.response) {
         panic("Couldn't get kernel load addresses. Halt!\n");
@@ -226,9 +228,10 @@ void kmain(void) {
 
     task_handles_t *init_handles = task_handles_new();
     mm_t *init_mm                = mm_new();
+    task_shm_t *init_shm         = task_shm_new();
 
     // Do this before start_scheduler() so init gets tid 1
-    init_task = create_task("init", NULL, init_mm, init_handles);
+    init_task = create_task("init", NULL, init_mm, init_handles, init_shm);
 
     start_scheduler();
 

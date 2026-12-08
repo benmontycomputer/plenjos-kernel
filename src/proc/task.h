@@ -4,7 +4,6 @@
 #include "lib/structures/rbtree.h"
 #include "lib/sync.h"
 #include "mm/mm.h"
-#include "proc/shm.h"
 #include "vfs/vfs.h"
 
 #include <stddef.h>
@@ -36,6 +35,13 @@ typedef struct task_handles {
     atomic_int ref_cnt;
 } task_handles_t;
 
+typedef struct {
+    rwsem_t lock;
+
+    atomic_int ref_cnt;
+    struct shm *head;
+} task_shm_t;
+
 // These are page-aligned; remember to use phys_mem_unref_frame on both the process and its cwd when destroying a
 // process. kfree_heap() will NOT work and could break things!
 typedef struct task task_t;
@@ -49,7 +55,7 @@ struct task {
     char name[TASK_NAME_LEN];
 
     task_t *parent; // the task responsible for creating and waiting on this task
-    task_t *children;
+    task_t *children; // locked by global tasklist lock
     task_t *sibling;
     task_t *group_leader; // points to this task if this task is group leader
 
@@ -70,7 +76,7 @@ struct task {
     mm_t *mm_to_use;
 
     task_handles_t *handles;
-    struct shm *shm_head;
+    task_shm_t *shm;
 
     uid_t uid;
     char *cwd; // Page-aligned; 4096 bytes
@@ -100,8 +106,9 @@ struct task {
     } thread_state;
 };
 
-task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *handles);
+task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *handles, task_shm_t *shm);
 void task_exit(task_t *task);
+void task_exit_group(task_t *task);
 
 int waittid(task_t *task, pid_t tid);
 
@@ -113,6 +120,16 @@ int task_handles_alloc_fd(task_handles_t *handles, vfs_handle_t *handle);
 int task_handles_free_fd(task_handles_t *handles, int fd);
 int task_handles_ref(task_handles_t *handles);
 int task_handles_unref(task_handles_t *handles);
+
+/* task_shm.c */
+int task_shm_ref(task_shm_t *task_shm);
+int task_shm_unref(task_shm_t *task_shm);
+task_shm_t *task_shm_new();
+void task_shm_add(task_shm_t *task_shm, struct shm *shm);
+void task_shm_remove(task_shm_t *task_shm, struct shm *shm);
+// Unlike e.g. task_handles, the task_shm should NEVER be cloned, as it just represents ownership of shms, and the shms
+// themselves exist independently of this context. task_shm doesn't even represent shms opened by task; ONLY ones owned
+// by task (and any tasks sharing the task_shm struct)
 
 /**
  * Should only be called from syscalls of task. regs is required, and regs->rax is updated.

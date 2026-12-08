@@ -96,7 +96,7 @@ int syscall_mount(const char *dev, const char *target) {
 
 int syscall_exec(const char *path, char *const argv[], char *const envp[], size_t argc, size_t envc) {
     return (int)syscall(SYSCALL_EXEC, (uint64_t)path, (uint64_t)argv, (uint64_t)envp, (uint64_t)argc, (uint64_t)envc,
-                          0);
+                        0);
 }
 
 pid_t syscall_fork() {
@@ -113,4 +113,20 @@ _Noreturn void syscall_exit() {
 
 _Noreturn void syscall_exit_group() {
     syscall(SYSCALL_EXIT_GROUP, 0, 0, 0, 0, 0, 0);
+}
+
+int syscall_shm_alloc(size_t size, syscall_shm_flags_t flags) {
+    return (int)syscall(SYSCALL_SHM_ALLOC, size, flags, 0, 0, 0, 0);
+}
+
+void *syscall_shm_map(int id, void *hint, syscall_memmap_flags_t flags) {
+    return (void *)syscall(SYSCALL_SHM_MAP, id, (uint64_t)hint, flags, 0, 0, 0);
+}
+
+int syscall_shm_unmap(void *addr) {
+    return (int)syscall(SYSCALL_SHM_UNMAP, (uint64_t)addr, 0, 0, 0, 0, 0);
+}
+
+int syscall_shm_free(int id) {
+    return (int)syscall(SYSCALL_SHM_FREE, id, 0, 0, 0, 0, 0);
 }

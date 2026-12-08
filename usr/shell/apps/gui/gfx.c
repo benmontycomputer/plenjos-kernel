@@ -114,6 +114,17 @@ void gfx_text(int x, int y, const char *str, uint32_t color) {
     }
 }
 
+void gfx_blit(int x, int y, int w, int h, const uint32_t *src, size_t src_stride) {
+    rect_t area = rect_intersect((rect_t) { x, y, w, h }, clip);
+
+    for (int py = area.y; py < area.y + area.h; py++) {
+        const uint8_t *src_row = (const uint8_t *)src + (size_t)(py - y) * src_stride;
+
+        memcpy(back + (size_t)py * fb_width + area.x, src_row + (size_t)(area.x - x) * sizeof(uint32_t),
+               (size_t)area.w * sizeof(uint32_t));
+    }
+}
+
 void gfx_present(rect_t r) {
     r = rect_intersect(r, gfx_screen());
 

@@ -40,13 +40,13 @@ static bool _vmlookup_range_is_occupied_nolock(ptr_t start, ptr_t end, mm_t *mm)
     return true;
 }
 
-vm_area_t *vmlookup(void *virt, mm_t *mm) {
+bool vm_is_mapped(void *virt, mm_t *mm) {
     rwsem_acquire_read(&mm->lock);
 
     vm_area_t *res = _vmlookup_nolock(virt, mm);
 
     rwsem_release_read(&mm->lock);
-    return res;
+    return !!res;
 }
 
 static uint64_t pt_flags_from_vma_flags(vma_flags_t flags) {
@@ -88,8 +88,12 @@ static int _vm_prepare_range_nolock(void *virt_start, size_t len, vma_flags_t re
 
     ptr_t start = (ptr_t)virt_start & ~0xFFFULL;
     ptr_t end   = (start + len + ((ptr_t)virt_start - start) + PAGE_LEN - 1) & ~0xFFFULL;
-    if (_vmlookup_range_is_occupied_nolock(start, end, mm)) {
-        return -EEXIST;
+try_range:
+    if (start < PAGE_LEN || _vmlookup_range_is_occupied_nolock(start, end, mm)) {
+        if (requested_flags & VMALLOC_FIXED) return -EEXIST;
+        start += PAGE_LEN;
+        end   += PAGE_LEN;
+        goto try_range;
     }
 
     if (start <= USER_END_ADDR && (end - 1) <= USER_END_ADDR) {
@@ -295,142 +299,11 @@ cleanup:
     return res;
 }
 
-static void vma_unref_backing(vm_area_t *vma) {
-    switch (vma->flags & VMA_TYPE_MASK) {
-    case VMA_TYPE_ANON: {
-        for (ptr_t v = vma->start; v < vma->end; v += PAGE_LEN) {
-            physptr_t phys = get_physaddr(v, vma->mm);
-            if (phys) {
-                phys_mem_unref_frame(phys_to_frame(phys));
-            }
-        }
-        break;
-    }
-    case VMA_TYPE_NON_ANON: {
-        // Do nothing
-        break;
-    }
-    case VMA_TYPE_SHM: {
-        // TODO: free the shm
-        break;
-    }
-    case VMA_TYPE_FILE:
-    default: {
-        panic("vm_destroy_area(): invalid shared vma type %u!\n", vma->flags & VMA_TYPE_MASK);
-        break;
-    }
-    }
-}
-
-// Releases a VMA's frames and the VMA itself, without updating any page tables.
-void vm_destroy_area(vm_area_t *vma) {
-    vma_unref_backing(vma);
-    fsa_free(&_vma_fsa, vma);
-}
-
-static bool page_table_reap_if_empty(pte_t *table) {
-    for (int i = 0; i < 512; i++) {
-        if (pte_present(table[i])) return false;
-    }
-
-    return true;
-}
-
-void vmfree(vm_area_t *vma, mm_t *mm) {
-    rwsem_acquire_write(&mm->lock);
-
-    vma_unref_backing(vma);
-
-    int res = rbtree_remove(&mm->tree, &vma->node);
-    if (res) {
-        panic("vmfree(): couldn't remove from tree!\n");
-    }
-
-    uint32_t i_pml4, i_pdpt, i_pd, i_pt;
-    pte_t *pdpt_table, *pd_table, *pt_table;
-
-    for (ptr_t v = vma->start; v < vma->end; v += PAGE_LEN) {
-        addr_split(v, &i_pml4, &i_pdpt, &i_pd, &i_pt);
-
-        // Search for a page directory pointer table; create if not found
-        if (!pte_present(mm->pml4[i_pml4])) {
-            panic("free_virtual_memory(): missing pml4_table entry!\n");
-        } else {
-            pdpt_table = pte_to_table(mm->pml4[i_pml4]);
-        }
-
-        // Search for a page directory table; create if not found
-        if (!pte_present(pdpt_table[i_pdpt])) {
-            panic("free_virtual_memory(): missing pdpt_table entry!\n");
-        } else {
-            pd_table = pte_to_table(pdpt_table[i_pdpt]);
-        }
-
-        // Search for a page table; create if not found
-        if (!pte_present(pd_table[i_pd])) {
-            panic("free_virtual_memory(): missing pd_table entry!\n");
-        } else {
-            pt_table = pte_to_table(pd_table[i_pd]);
-        }
-
-        pt_table[i_pt] = 0ULL;
-
-        if (page_table_reap_if_empty(pt_table)) {
-            pd_table[i_pd] = 0ULL;
-        }
-
-        if (page_table_reap_if_empty(pd_table)) {
-            pdpt_table[i_pdpt] = 0ULL;
-        }
-
-        // Don't reap pml4 entries (pdpt_table), as they might be global kernel ones and there is little benefit
-    }
-
-    flush_tlb_range(vma->start, vma->end, mm);
-
-    rwsem_release_write(&mm->lock);
-
-    fsa_free(&_vma_fsa, vma);
-}
-
-static inline void flush_ipi_all() {
-    if (!smp_loaded) return;
-
-    uint32_t curr_core = get_curr_core();
-    uint32_t n_cores   = get_n_cores();
-
-    for (uint32_t i = 0; i < n_cores; i++) {
-        if (cpu_cores[i].online && i != curr_core) {
-            send_ipi(cpu_cores[i].lapic_id, IPI_TLB_SHOOTDOWN_IRQ + 32); // IPI for tlb shootdown
-        }
-    }
-}
-
-// Function to flush the entire TLB (by writing to cr3)
-static inline void flush_tlb_all() {
-    uint64_t cr3;
-    // Get the current value of CR3 (the base of the PML4 table)
-    asm volatile("mov %%cr3, %0" : "=r"(cr3));
-
-    // Write the value of CR3 back to itself, which will flush the TLB
-    asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
-
-    flush_ipi_all();
-}
-
-// MAKE SURE TO SEND THE IPI AFTER CALLING THIS FUNCTION
-static inline void __native_flush_tlb_single(uint64_t addr) {
-    asm volatile("invlpg (%0)" ::"r"(addr) : "memory");
-}
-
-void flush_tlb_range(ptr_t start, ptr_t end, mm_t *mm) {
-    // TODO: implement
-    flush_tlb_all();
-}
-
 // The alloc func should return a kernel-mapped pointer
 int vmmap(physptr_t phys_start, void *virt_start, size_t len, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm) {
     rwsem_acquire_write(&mm->lock);
+
+    requested_flags |= VMALLOC_FIXED;
 
     uint64_t pt_flags, page_flags;
     ptr_t start, end;
@@ -470,6 +343,207 @@ cleanup:
     return res;
 }
 
+int vmmap_shm(struct shm *shm, void *virt_hint, size_t len, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm) {
+    // TODO: check for user flag and validate that we actually pick a virtual memory address in user/kernel range
+    // TODO: once we search for a range, honor requested_flags' FIXED option
+
+    rwsem_acquire_write(&mm->lock);
+
+    uint64_t pt_flags, page_flags;
+    ptr_t start, end;
+    vm_area_t *vma = NULL;
+    int res = _vm_prepare_range_nolock(virt_hint, len, requested_flags, mm, &pt_flags, &page_flags, &start, &end, &vma);
+    if (res) {
+        if (out) *out = NULL;
+        goto cleanup;
+    }
+
+    vma->backing = shm;
+
+    if ((requested_flags & VMA_TYPE_MASK) != VMA_TYPE_SHM) {
+        panic("vmmap_shm() called w/ type != shm!\n");
+    }
+
+    // The entire area is clear
+    // Map as many pages as needed to fill the range
+    for (ptr_t v = start; v < end; v += PAGE_LEN) {
+        physptr_t phys = shm->frames[(v - start) / PAGE_LEN];
+        res            = map_page(phys, v, pt_flags, page_flags, false, mm, NULL);
+        if (!res) continue;
+
+        kout(KERNEL_WARN, "vmmap_shm(): map_page() failure (OOM?)\n");
+        cleanup_frames_no_unref(start, v, mm);
+        fsa_free(&_vma_fsa, vma);
+        if (out) *out = NULL;
+        goto cleanup;
+
+        // No TLB flush is needed because we are allocating fresh vmem.
+    }
+
+    rbtree_insert(&mm->tree, &vma->node);
+    if (out) *out = vma;
+
+cleanup:
+    rwsem_release_write(&mm->lock);
+    return res;
+}
+
+static void vma_unref_backing(vm_area_t *vma) {
+    switch (vma->flags & VMA_TYPE_MASK) {
+    case VMA_TYPE_ANON: {
+        for (ptr_t v = vma->start; v < vma->end; v += PAGE_LEN) {
+            physptr_t phys = get_physaddr(v, vma->mm);
+            if (phys) {
+                phys_mem_unref_frame(phys_to_frame(phys));
+            }
+        }
+        break;
+    }
+    case VMA_TYPE_NON_ANON: {
+        // Do nothing
+        break;
+    }
+    case VMA_TYPE_SHM: {
+        struct shm *s = (struct shm *)vma->backing;
+        shm_unref(s);
+        break;
+    }
+    case VMA_TYPE_FILE:
+    default: {
+        panic("vm_destroy_area(): invalid shared vma type %u!\n", vma->flags & VMA_TYPE_MASK);
+        break;
+    }
+    }
+}
+
+// Releases a VMA's frames and the VMA itself, without updating any page tables.
+void vm_destroy_area(vm_area_t *vma) {
+    vma_unref_backing(vma);
+    fsa_free(&_vma_fsa, vma);
+}
+
+static bool page_table_reap_if_empty(pte_t *table) {
+    for (int i = 0; i < 512; i++) {
+        if (pte_present(table[i])) return false;
+    }
+
+    return true;
+}
+
+// Caller must free the backing
+static void _vmfree_nolock(vm_area_t *vma, mm_t *mm) {
+    int res = rbtree_remove(&mm->tree, &vma->node);
+    if (res) {
+        panic("_vmfree_nolock(): couldn't remove from tree!\n");
+    }
+
+    uint32_t i_pml4, i_pdpt, i_pd, i_pt;
+    pte_t *pdpt_table, *pd_table, *pt_table;
+
+    for (ptr_t v = vma->start; v < vma->end; v += PAGE_LEN) {
+        addr_split(v, &i_pml4, &i_pdpt, &i_pd, &i_pt);
+
+        // Search for a page directory pointer table; create if not found
+        if (!pte_present(mm->pml4[i_pml4])) {
+            panic("_vmfree_nolock(): missing pml4_table entry!\n");
+        } else {
+            pdpt_table = pte_to_table(mm->pml4[i_pml4]);
+        }
+
+        // Search for a page directory table; create if not found
+        if (!pte_present(pdpt_table[i_pdpt])) {
+            panic("_vmfree_nolock(): missing pdpt_table entry!\n");
+        } else {
+            pd_table = pte_to_table(pdpt_table[i_pdpt]);
+        }
+
+        // Search for a page table; create if not found
+        if (!pte_present(pd_table[i_pd])) {
+            panic("_vmfree_nolock(): missing pd_table entry!\n");
+        } else {
+            pt_table = pte_to_table(pd_table[i_pd]);
+        }
+
+        pt_table[i_pt] = 0ULL;
+
+        if (page_table_reap_if_empty(pt_table)) {
+            pd_table[i_pd] = 0ULL;
+        }
+
+        if (page_table_reap_if_empty(pd_table)) {
+            pdpt_table[i_pdpt] = 0ULL;
+        }
+
+        // Don't reap pml4 entries (pdpt_table), as they might be global kernel ones and there is little benefit
+    }
+
+    flush_tlb_range(vma->start, vma->end, mm);
+
+    fsa_free(&_vma_fsa, vma);
+}
+
+int vmfree_shm(void *virt, mm_t *mm) {
+    rwsem_acquire_write(&mm->lock);
+
+    vm_area_t *vma = _vmlookup_nolock(virt, mm);
+    if (!vma) {
+        rwsem_release_write(&mm->lock);
+        return -EINVAL;
+    }
+
+    if ((vma->flags & VMA_TYPE_MASK) != VMA_TYPE_SHM) {
+        rwsem_release_write(&mm->lock);
+        return -EINVAL;
+    }
+    
+    struct shm *s = vma->backing;        // grab it before the VMA is freed
+    if (vma->start == (ptr_t)virt) {
+        _vmfree_nolock(vma, mm);
+
+        rwsem_release_write(&mm->lock);
+        shm_unref(s);
+        return 0;
+    } else {
+        rwsem_release_write(&mm->lock);
+        return -EINVAL;
+    }
+}
+
+static inline void flush_ipi_all() {
+    if (!smp_loaded) return;
+
+    uint32_t curr_core = get_curr_core();
+    uint32_t n_cores   = get_n_cores();
+
+    for (uint32_t i = 0; i < n_cores; i++) {
+        if (cpu_cores[i].online && i != curr_core) {
+            send_ipi(cpu_cores[i].lapic_id, IPI_TLB_SHOOTDOWN_IRQ + 32); // IPI for tlb shootdown
+        }
+    }
+}
+
+// Function to flush the entire TLB (by writing to cr3)
+static inline void flush_tlb_all() {
+    uint64_t cr3;
+    // Get the current value of CR3 (the base of the PML4 table)
+    asm volatile("mov %%cr3, %0" : "=r"(cr3));
+
+    // Write the value of CR3 back to itself, which will flush the TLB
+    asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
+
+    flush_ipi_all();
+}
+
+// MAKE SURE TO SEND THE IPI AFTER CALLING THIS FUNCTION
+static inline void __native_flush_tlb_single(uint64_t addr) {
+    asm volatile("invlpg (%0)" ::"r"(addr) : "memory");
+}
+
+void flush_tlb_range(ptr_t start, ptr_t end, mm_t *mm) {
+    // TODO: implement
+    flush_tlb_all();
+}
+
 int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out) {
     uint64_t pt_flags, page_flags, start, end;
     vm_area_t *vma = NULL;
@@ -495,7 +569,8 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
     if ((old_vma->flags & VMA_TYPE_MASK) != VMA_TYPE_ANON) {
         // Direct map
         switch (old_vma->flags & VMA_TYPE_MASK) {
-        case (VMA_TYPE_NON_ANON): {
+        case VMA_TYPE_SHM:
+        case VMA_TYPE_NON_ANON: {
             for (ptr_t pos = start; pos < end; pos += PAGE_LEN) {
                 physptr_t old_phys = get_physaddr(pos, src);
                 if (!old_phys) {
@@ -505,7 +580,10 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
                 if (res) {
                     kout(KERNEL_WARN, "vma_clone_nolock(): map_page() failure, res %d\n", res);
                     int res2 = rbtree_remove(&dest->tree, &vma->node);
-                    if (res2) panic("vma_clone_nolock(): errored with res %d, and then couldn't remove from tree with res %d!\n", res, res2);
+                    if (res2)
+                        panic("vma_clone_nolock(): errored with res %d, and then couldn't remove from tree with res "
+                              "%d!\n",
+                              res, res2);
                     cleanup_frames_no_unref(start, pos, dest);
                     fsa_free(&_vma_fsa, vma);
                     vma = NULL;
@@ -515,10 +593,16 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
             break;
         }
         // TODO: important: handle other types
+        case VMA_TYPE_FILE:
         default: {
             panic("vma_clone_nolock(): unsupported vma type %u!\n", vma->flags & VMA_TYPE_MASK);
             break;
         }
+        }
+
+        if ((old_vma->flags & VMA_TYPE_MASK) == VMA_TYPE_SHM) {
+            vma->backing = old_vma->backing;
+            shm_ref(old_vma->backing);
         }
     } else {
         // Copy
@@ -528,7 +612,9 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
             if (res) {
                 kout(KERNEL_WARN, "vma_clone_nolock(): map_page() failure, res %d\n", res);
                 int res2 = rbtree_remove(&dest->tree, &vma->node);
-                if (res2) panic("vma_clone_nolock(): errored with res %d, and then couldn't remove from tree with res %d!\n", res, res2);
+                if (res2)
+                    panic("vma_clone_nolock(): errored with res %d, and then couldn't remove from tree with res %d!\n",
+                          res, res2);
                 cleanup_frames(start, pos, dest);
                 fsa_free(&_vma_fsa, vma);
                 vma = NULL;
@@ -542,7 +628,10 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
                     if (res == -ENOMEM) {
                         kout(KERNEL_WARN, "OOM: vma_clone_nolock(): copy_to_user_buf() failed!\n");
                         int res2 = rbtree_remove(&dest->tree, &vma->node);
-                        if (res2) panic("vma_clone_nolock(): errored with res %d, and then couldn't remove from tree with res %d!\n", res, res2);
+                        if (res2)
+                            panic("vma_clone_nolock(): errored with res %d, and then couldn't remove from tree with "
+                                  "res %d!\n",
+                                  res, res2);
                         cleanup_frames(start, pos + PAGE_LEN, dest);
                         fsa_free(&_vma_fsa, vma);
                         vma = NULL;
@@ -635,7 +724,6 @@ int vm_page_fault_handler(mm_t *mm, ptr_t faulting_addr) {
         goto finish;
     }
 
-    // TODO: swap in
     pte_t pte = get_pte(faulting_addr, mm);
     if (!pte) {
         res = -EFAULT;
@@ -645,15 +733,65 @@ int vm_page_fault_handler(mm_t *mm, ptr_t faulting_addr) {
         goto finish;
     }
 
-    if (pte == SWAP_FRAME_UNMAPPED) {
-        uint64_t page_flags = page_flags_from_vma_flags(vma->flags);
-        uint64_t pt_flags   = pt_flags_from_vma_flags(vma->flags);
-        if (page_flags & PAGE_FLAG_PRESENT) {
-            panic("vm_page_fault_handler(): the page for vaddr %p should have always been present (not swappable)!\n",
-                  faulting_addr);
+    vma_flags_t type = vma->flags & VMA_TYPE_MASK;
+    switch (type) {
+    case VMA_TYPE_SHM: {
+        // TODO: IMPORTANT: write protect
+        struct shm *s = vma->backing;
+        rwsem_acquire_write(&s->lock); // TODO: IMPORTANT: only read lock this
+        size_t frame_idx = (faulting_addr - vma->start) / PAGE_LEN;
+        if (s->frames[frame_idx] == SWAP_FRAME_UNMAPPED) {
+            uint64_t page_flags = page_flags_from_vma_flags(vma->flags);
+            uint64_t pt_flags   = pt_flags_from_vma_flags(vma->flags);
+            if (page_flags & PAGE_FLAG_PRESENT) {
+                panic(
+                    "vm_page_fault_handler(): the page for vaddr %p should have always been present (not swappable)!\n",
+                    faulting_addr);
+            }
+            physptr_t phys;
+            res = map_page(0, faulting_addr & ~0xFFFULL, pt_flags, page_flags | PAGE_FLAG_PRESENT, true, mm, &phys);
+            if (res) {
+                rwsem_release_write(&s->lock);
+                goto finish;
+            }
+            s->frames[frame_idx] = pte_make(phys, 0);
+        } else if (s->frames[frame_idx]) {
+            uint64_t page_flags = page_flags_from_vma_flags(vma->flags);
+            uint64_t pt_flags   = pt_flags_from_vma_flags(vma->flags);
+            if (page_flags & PAGE_FLAG_PRESENT) {
+                panic(
+                    "vm_page_fault_handler(): the page for vaddr %p should have always been present (not swappable)!\n",
+                    faulting_addr);
+            }
+            res = map_page(s->frames[frame_idx], faulting_addr & ~0xFFFULL, pt_flags, page_flags | PAGE_FLAG_PRESENT,
+                           false, mm, NULL);
+            if (res) {
+                rwsem_release_write(&s->lock);
+                goto finish;
+            }
+        } else {
+            panic("shm frame is 0!\n");
         }
-        res = map_page(0, faulting_addr & ~0xFFFULL, pt_flags, page_flags | PAGE_FLAG_PRESENT, true, mm, NULL);
+        rwsem_release_write(&s->lock);
         goto finish;
+    }
+    case VMA_TYPE_ANON: {
+        if (pte == SWAP_FRAME_UNMAPPED) {
+            uint64_t page_flags = page_flags_from_vma_flags(vma->flags);
+            uint64_t pt_flags   = pt_flags_from_vma_flags(vma->flags);
+            if (page_flags & PAGE_FLAG_PRESENT) {
+                panic(
+                    "vm_page_fault_handler(): the page for vaddr %p should have always been present (not swappable)!\n",
+                    faulting_addr);
+            }
+            res = map_page(0, faulting_addr & ~0xFFFULL, pt_flags, page_flags | PAGE_FLAG_PRESENT, true, mm, NULL);
+            goto finish;
+        }
+        break;
+    }
+    default: {
+        panic("page fault on unhandled type %u!\n", type);
+    }
     }
 
     res = -EFAULT;
@@ -773,6 +911,44 @@ int copy_to_kernel_buf(void *dest, const void *src, size_t count, mm_t *mm) {
             // Full page
             memcpy((uint8_t *)dest + offs, src, PAGE_LEN);
             offs += PAGE_LEN;
+        }
+    }
+
+ret:
+    rwsem_release_read(&mm->lock);
+    return res;
+}
+
+// TODO: fault pages in
+ssize_t strnlen_user(mm_t *mm, uint64_t user_ptr, size_t max_len) {
+    size_t len = 0;
+    ssize_t res = -ENAMETOOLONG;
+
+    rwsem_acquire_read(&mm->lock);
+
+    while (len < max_len) {
+        uint64_t addr = user_ptr + len;
+
+        vm_area_t *vma = _vmlookup_nolock((void *)addr, mm);
+        if (!vma || !(vma->flags & VMA_USER)) {
+            res = -EFAULT;
+            goto ret;
+        }
+
+        uint64_t page_off = addr % PAGE_LEN;
+        size_t in_page    = PAGE_LEN - page_off;
+        physptr_t phys    = get_physaddr(addr, mm);
+        if (!phys) {
+            res = -EFAULT;
+            goto ret;
+        }
+        const char *chunk = phys_to_virt(phys);
+
+        for (size_t i = 0; i < in_page && len < max_len; i++, len++) {
+            if (chunk[i] == '\0') {
+                res = (ssize_t)len;
+                goto ret;
+            }
         }
     }
 

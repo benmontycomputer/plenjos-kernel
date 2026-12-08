@@ -13,35 +13,6 @@
 
 // TODO: any attempts to read/write from an out-of-bounds buffer should kill the process (segfault?)
 
-static ssize_t strnlen_user(mm_t *mm, uint64_t user_ptr, size_t max_len) {
-    size_t len = 0;
-
-    while (len < max_len) {
-        uint64_t addr = user_ptr + len;
-
-        vm_area_t *vma = vmlookup((void *)addr, mm);
-        if (!vma || !(vma->flags & VMA_USER)) {
-            return -EFAULT;
-        }
-
-        uint64_t page_off = addr % PAGE_LEN;
-        size_t in_page    = PAGE_LEN - page_off;
-        physptr_t phys    = get_physaddr(addr, mm);
-        if (!phys) {
-            return -EFAULT;
-        }
-        const char *chunk = phys_to_virt(phys);
-
-        for (size_t i = 0; i < in_page && len < max_len; i++, len++) {
-            if (chunk[i] == '\0') {
-                return (ssize_t)len;
-            }
-        }
-    }
-
-    return -ENAMETOOLONG;
-}
-
 int handle_string_arg(uint64_t user_ptr, const char **out, mm_t *mm) {
 #ifdef _KERNEL_EXTRA_CHECKS_FOR_NULL_ARGS
     if (!out) {

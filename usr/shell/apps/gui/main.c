@@ -1,15 +1,22 @@
 // A first GUI: one window, moved with the arrow keys (hold shift for single pixels) or by dragging its title bar with
 // the mouse. Escape or q quits.
+//
+// The window's contents come from a shared memory surface (see plenjos/gfx_shm.h): the GUI creates the shm object,
+// publishes a header, and shows whatever a client draws into it. Run with -s to have the GUI start /bin/shmgfx as a
+// client.
 
 #include "fcntl.h"
 #include "gfx.h"
 #include "plenjos/dev/kbd.h"
 #include "plenjos/dev/mouse.h"
+#include "plenjos/gfx_shm.h"
 #include "stdio.h"
+#include "string.h"
 #include "sys/syscall.h"
 #include "unistd.h"
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #define DESKTOP_COLOR     0x2E5C73
 #define WINDOW_COLOR      0xE6E6E6
@@ -24,6 +31,13 @@
 
 #define TITLE_H   24
 #define MOVE_STEP 16
+
+// The size of the surface a client draws into, which is also the size of the window's contents
+#define SURFACE_W 320
+#define SURFACE_H 160
+
+// TODO: shm ids are assumed to start at 0 for now, so the first object we create is the one clients map
+#define SURFACE_SHM_ID 0
 
 #define MAX_KEYBOARDS 2
 #define MAX_MICE      2
@@ -70,6 +84,11 @@ static const char *const cursor_shape[CURSOR_H] = {
 
 static cursor_t cursor;
 
+// The client's surface; NULL while there isn't one
+static volatile gfx_shm_header_t *surface_hdr;
+static const uint32_t *surface_pixels;
+static uint32_t surface_last_frame;
+
 // While the left button is held after clicking the title bar, the window follows the cursor
 static bool dragging;
 static int grab_x, grab_y; // where in the window the title bar was grabbed
@@ -87,16 +106,84 @@ static bool point_in_rect(int x, int y, rect_t r) {
     return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 }
 
+// The part of the window a client draws into
+static rect_t window_client(const window_t *win) {
+    return (rect_t) { win->frame.x + 1, win->frame.y + TITLE_H, win->frame.w - 2, win->frame.h - TITLE_H - 1 };
+}
+
 static void draw_window(const window_t *win) {
-    rect_t f = win->frame;
+    rect_t f      = win->frame;
+    rect_t client = window_client(win);
 
     gfx_fill_rect(f, BORDER_COLOR);
     gfx_fill_rect((rect_t) { f.x + 1, f.y + 1, f.w - 2, TITLE_H - 1 }, TITLE_COLOR);
-    gfx_fill_rect((rect_t) { f.x + 1, f.y + TITLE_H, f.w - 2, f.h - TITLE_H - 1 }, WINDOW_COLOR);
+    gfx_fill_rect(client, WINDOW_COLOR);
 
     gfx_text(f.x + 8, f.y + (TITLE_H - GFX_FONT_H) / 2, win->title, TITLE_TEXT_COLOR);
-    gfx_text(f.x + 12, f.y + TITLE_H + 12, "Drag the title bar or use the arrow keys.", WINDOW_TEXT_COLOR);
-    gfx_text(f.x + 12, f.y + TITLE_H + 12 + GFX_FONT_H, "Press Escape or q to quit.", WINDOW_TEXT_COLOR);
+
+    if (surface_pixels) {
+        gfx_blit(client.x, client.y, client.w, client.h, surface_pixels, surface_hdr->stride);
+    } else {
+        gfx_text(f.x + 12, f.y + TITLE_H + 12, "Drag the title bar or use the arrow keys.", WINDOW_TEXT_COLOR);
+        gfx_text(f.x + 12, f.y + TITLE_H + 12 + GFX_FONT_H, "Press Escape or q to quit.", WINDOW_TEXT_COLOR);
+    }
+}
+
+// Creates the shm object clients draw into. This doesn't map it: forking while it is mapped isn't supported yet.
+static int surface_create(void) {
+    int id = syscall_shm_alloc(GFX_SHM_SIZE(SURFACE_W * sizeof(uint32_t), SURFACE_H), 0); // Others may write
+    if (id < 0) {
+        printf("gui: couldn't create the surface (res %d); continuing without one\n", id);
+        return id;
+    }
+    if (id != SURFACE_SHM_ID) {
+        printf("gui: surface got shm id %d, but clients expect %d\n", id, SURFACE_SHM_ID);
+    }
+
+    return id;
+}
+
+// Maps the shm object and publishes the header; clients wait for the magic, which is written last
+static int surface_publish(int id) {
+    volatile gfx_shm_header_t *hdr = syscall_shm_map(id, NULL, SYSCALL_MEMMAP_FLAG_WR);
+    if (!hdr) {
+        printf("gui: couldn't map the surface; continuing without one\n");
+        return 1;
+    }
+
+    hdr->width         = SURFACE_W;
+    hdr->height        = SURFACE_H;
+    hdr->stride        = SURFACE_W * sizeof(uint32_t);
+    hdr->format        = GFX_SHM_FORMAT_XRGB8888;
+    hdr->pixels_offset = GFX_SHM_PIXELS_OFFSET;
+    hdr->frame         = 0;
+    __atomic_store_n(&hdr->magic, GFX_SHM_MAGIC, __ATOMIC_RELEASE);
+
+    surface_hdr        = hdr;
+    surface_pixels     = (const uint32_t *)((const uint8_t *)hdr + GFX_SHM_PIXELS_OFFSET);
+    surface_last_frame = 0;
+
+    if (hdr->magic != GFX_SHM_MAGIC) {
+        printf("setting magic failed!\n");
+        return 1;
+    }
+
+    return 0;
+}
+
+static void spawn_client(const char *path, int surface_id) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        char sid[8];
+        snprintf(sid, 8, "%d", surface_id);
+        char *const argv[] = { (char *)path, sid, NULL };
+
+        execv(path, argv);
+        printf("gui: couldn't start %s\n", path);
+        syscall_exit(); // libc declares _exit() but doesn't define it
+    } else if (pid < 0) {
+        printf("gui: couldn't fork to start %s\n", path);
+    }
 }
 
 static void draw_cursor(void) {
@@ -217,7 +304,9 @@ static void handle_mouse(window_t *win, mouse_event_t event, damage_t *damage) {
     damage_add(damage, cursor_rect()); // where it is now
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    bool spawn_shmgfx = argc > 1 && strcmp(argv[1], "-s") == 0;
+
     // Read every keyboard, as we don't know which one is in use
     static const char *const keyboard_paths[MAX_KEYBOARDS] = { "/dev/kbd0", "/dev/kbd1" };
     int keyboards[MAX_KEYBOARDS];
@@ -259,11 +348,22 @@ int main(void) {
         while (read(mice[i], &mouse_event, sizeof(mouse_event)) == (ssize_t)sizeof(mouse_event)) {}
     }
 
+    // Create the surface first so the client can map it, then publish it once the client (if we start one) has forked
+    int surface_id = surface_create();
+    if (spawn_shmgfx && surface_id >= 0) {
+        spawn_client("/bin/shmgfx", surface_id);
+    }
+    if (surface_id >= 0) {
+        if (surface_publish(surface_id)) return 1;
+    } else {
+        return 1;
+    }
+
     if (gfx_init()) {
         return 1;
     }
 
-    window_t win = { .frame = { 160, 120, 360, 180 }, .title = "Hello, plenjOS" };
+    window_t win = { .frame = { 160, 120, SURFACE_W + 2, TITLE_H + SURFACE_H + 1 }, .title = "Hello, plenjOS" };
 
     cursor.x       = gfx_screen().w / 2;
     cursor.y       = gfx_screen().h / 2;
@@ -293,6 +393,15 @@ int main(void) {
         }
         if (damage.any) {
             redraw(&win, damage.rect);
+        }
+
+        // A client finished a frame; show it
+        if (surface_hdr) {
+            uint32_t frame = __atomic_load_n(&surface_hdr->frame, __ATOMIC_ACQUIRE);
+            if (frame != surface_last_frame) {
+                surface_last_frame = frame;
+                redraw(&win, window_client(&win));
+            }
         }
 
         if (!got_event) {

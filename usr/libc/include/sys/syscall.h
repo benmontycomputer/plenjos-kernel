@@ -52,4 +52,9 @@ int syscall_waittid(pid_t tid);
 _Noreturn void syscall_exit(void);
 _Noreturn void syscall_exit_group(void);
 
+int syscall_shm_alloc(size_t size, syscall_shm_flags_t flags);
+void *syscall_shm_map(int id, void *hint, syscall_memmap_flags_t flags);
+int syscall_shm_unmap(void *addr);
+int syscall_shm_free(int id);
+
 #endif /* _LIBC_SYSCALL_H */

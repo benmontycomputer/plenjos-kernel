@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 // Drawing goes into a back buffer in normal memory; gfx_present() copies finished areas to the screen
@@ -24,6 +25,9 @@ void gfx_set_clip(rect_t clip);
 void gfx_fill_rect(rect_t r, uint32_t color);
 void gfx_pixel(int x, int y, uint32_t color);
 void gfx_text(int x, int y, const char *str, uint32_t color);
+
+// Copies a w x h block of pixels (rows src_stride bytes apart) into the back buffer with its top left at (x, y)
+void gfx_blit(int x, int y, int w, int h, const uint32_t *src, size_t src_stride);
 
 void gfx_present(rect_t r);
 

@@ -6,6 +6,7 @@
 #include "stdlib_internal.h"
 #include "string.h"
 #include "sys/syscall.h"
+#include "unistd.h"
 
 FILE _stdin = {
     .fd    = 0,
@@ -75,7 +76,11 @@ _Noreturn void exit(int status) {
     // TODO: once FILE is buffered, flush stdio buffers here
     // TODO: pass exit status code
     // TODO: exit group
-    syscall_exit();
+    _exit(status);
+}
+
+_Noreturn void _Exit(int status) {
+    _exit(status);
 }
 
 char *getenv(const char *name) {

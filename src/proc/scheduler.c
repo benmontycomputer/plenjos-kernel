@@ -40,6 +40,7 @@ static wait_queue_t work_wq             = WQ_INIT;
 static struct work *work_queue          = NULL; // Protected by work_wq lock
 static task_t *worker_threads[WORKERS];
 static task_handles_t worker_handles = { 0 };
+static task_shm_t worker_shm         = { 0 };
 
 static task_t *rq = NULL;
 
@@ -367,7 +368,7 @@ void start_scheduler() {
     cpu_cores[0].online = true;
 
     for (int i = 0; i < WORKERS; i++) {
-        task_t *task = create_task("kernel_worker", &ktask, kernel_mm, &worker_handles);
+        task_t *task = create_task("kernel_worker", &ktask, kernel_mm, &worker_handles, &worker_shm);
         if (!task) {
             panic("start_scheduler(): couldn't create worker!\n");
         }

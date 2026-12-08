@@ -66,7 +66,7 @@ void *find_acpi_table(const char *sig) {
 static void *acpi_map_table_mem(physptr_t phys, size_t size) {
     uint64_t offset = phys & 0xFFF;
 
-    if (!vmlookup(phys_to_virt(phys - offset), kernel_mm)) {
+    if (!vm_is_mapped(phys_to_virt(phys - offset), kernel_mm)) {
         int res;
         // ACPI tables don't need to be strong uncacheable
         if ((res = vmmap(phys - offset, phys_to_virt(phys - offset), size + offset, VMA_RW | VMA_TYPE_NON_ANON, NULL,

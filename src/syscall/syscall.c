@@ -13,6 +13,7 @@
 #include "plenjos/errno.h"
 #include "plenjos/syscall.h"
 #include "proc/scheduler.h"
+#include "proc/shm.h"
 #include "proc/task.h"
 #include "syscall/fs/syscall_fs.h"
 #include "syscall/mem/memmap.h"
@@ -53,37 +54,21 @@ void syscall(registers_t *regs, task_t *task) {
             break;
         }
 
-        bool valid = true;
-
         uint64_t arg1 = ARG1(regs);
 
-        if (arg1 & 0xFFF) {
-            printf("The fb_info pointer must be page aligned!\n");
-            valid = false;
-        } else {
-            if (!vmlookup((void *)arg1, mm)) {
-                printf("Page at %p not mapped, can't write fb value.\n", arg1);
-                valid = false;
-            }
-        }
+        fb_info_t out = { 0 };
 
-        if (valid) {
-            fb_info_t out = { 0 };
+        memset(&out, 0, sizeof(fb_info_t));
 
-            memset(&out, 0, sizeof(fb_info_t));
+        out.fb_bytes_per_pixel = fb_bytes_per_pixel;
+        out.fb_ptr             = (char *)0x4000000000;
+        out.fb_scanline        = fb_scanline;
+        out.fb_width           = fb_width;
+        out.fb_height          = fb_height;
 
-            out.fb_bytes_per_pixel = fb_bytes_per_pixel;
-            out.fb_ptr             = (char *)0x4000000000;
-            out.fb_scanline        = fb_scanline;
-            out.fb_width           = fb_width;
-            out.fb_height          = fb_height;
+        res = copy_to_user_buf((void *)arg1, &out, sizeof(out), false, mm);
 
-            res = copy_to_user_buf((void *)arg1, &out, sizeof(out), false, mm);
-
-            regs->rax = res ? (uint64_t)res : arg1;
-        } else {
-            regs->rax = 0;
-        }
+        regs->rax = res ? (uint64_t)res : arg1;
         break;
     }
     case SYSCALL_MEMMAP: {
@@ -202,14 +187,23 @@ void syscall(registers_t *regs, task_t *task) {
         cpu_scheduler_task();
     }
     case SYSCALL_EXIT_GROUP: {
-        panic("SYSCALL_EXIT_GROUP not implemented!\n");
+        task_exit_group(task);
+        cpu_scheduler_task();
+    }
+    case SYSCALL_SHM_ALLOC: {
+        regs->rax = (uint64_t)syscall_routine_shm_alloc(ARG1(regs), ARG2(regs), task);
         break;
     }
-    case SYSCALL_SHM_ALLOC:
-    case SYSCALL_SHM_MAP:
-    case SYSCALL_SHM_UNMAP:
+    case SYSCALL_SHM_MAP: {
+        regs->rax = (uint64_t)syscall_routine_shm_map(ARG1(regs), (void *)ARG2(regs), ARG3(regs), task, mm);
+        break;
+    }
+    case SYSCALL_SHM_UNMAP: {
+        regs->rax = (uint64_t)syscall_routine_shm_unmap(ARG1(regs), task, mm);
+        break;
+    }
     case SYSCALL_SHM_FREE: {
-        regs->rax = -ENOSYS;
+        regs->rax = (uint64_t)syscall_routine_shm_free(ARG1(regs), task);
         break;
     }
     default:

@@ -12,6 +12,8 @@
 #include "defs.h"
 #undef _MM_DEFS
 
+struct shm;
+
 /**
  * Basic paradigm for choosing between ptr_t, physptr_t, physptr32_t, and pointers as function args/return values:
  *
@@ -101,10 +103,12 @@ void detect_memory(struct limine_memmap_response *memmap_response);
 
 uint64_t *alloc_paging_node(void);
 
-vm_area_t *vmlookup(void *virt, mm_t *mm);
+// DO NOT USE IN SMP CONTEXT; just for acpi tables
+bool vm_is_mapped(void *virt, mm_t *mm);
 int vmmap(physptr_t phys_start, void *virt_start, size_t len, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm);
+int vmmap_shm(struct shm *shm, void *virt_start, size_t len, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm);
 int vmalloc(void *virt_hint, size_t size, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm);
-void vmfree(vm_area_t *vma, mm_t *mm);
+int vmfree_shm(void *virt, mm_t *mm);
 // Releases a VMA's frames and the VMA itself, without updating any page tables.
 void vm_destroy_area(vm_area_t *vma);
 
@@ -124,3 +128,4 @@ int vm_page_fault_handler(mm_t *mm, ptr_t faulting_addr);
 
 int copy_to_user_buf(void *dest, const void *src, size_t count, bool override_write_check, mm_t *mm);
 int copy_to_kernel_buf(void *dest, const void *src, size_t count, mm_t *mm);
+ssize_t strnlen_user(mm_t *mm, uint64_t user_ptr, size_t max_len);
