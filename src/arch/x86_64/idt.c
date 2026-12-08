@@ -9,7 +9,6 @@
 #include "proc/scheduler.h"
 
 #include <stdarg.h>
-#include <stdbool.h>
 #include <stdint.h>
 
 // https://wiki.osdev.org/Interrupts_Tutorial
@@ -45,7 +44,7 @@ static int kout_panic(kernel_msg_level_t msg_level, const char *format, ...) {
 }
 
 // The below function will print some debug message for page fault
-static void page_fault_handler(registers_t *regs) {
+static int page_fault_handler(registers_t *regs, bool is_user) {
     // A page fault has occurred.
     // Retrieve the faulting address from the CR2 register.
     uint64_t faulting_address;
@@ -58,20 +57,68 @@ static void page_fault_handler(registers_t *regs) {
     int reserved = regs->err_code & 0x8;    // Overwritten CPU-reserved bits of page entry?
     int id       = regs->err_code & 0x10;   // Caused by an instruction fetch?
 
+    uint32_t curr_core = get_curr_core();
+
+    task_t *task = current[curr_core];
+
+    if (is_user) {
+        // User-mode faults arrive on the kernel interrupt stack, which is safe to use for page_fault_handler()
+        if (!task) {
+            panic("page_fault_handler(): in user mode, but task == NULL!\n");
+        }
+
+        mm_t *mm = task->mm;
+        if (!mm) {
+            panic("page_fault_handler(): in user mode, task->mm is NULL!\n");
+        }
+
+        asm volatile("sti");
+
+        int res;
+        if (regs->err_code & 0x1) {
+            // The page IS present, so it's just an access fault (kill the task)
+            res = -EFAULT;
+        } else {
+            res = vm_page_fault_handler(mm, faulting_address);
+        }
+
+        asm volatile("cli");
+
+        if (!res) {
+            return 0;
+        }
+        curr_core = get_curr_core(); // Cores may have switched
+    }
+
+    // If we reach here, we've failed to recover, so either kill the task (if user) or panic (if kernel)
+
+    kernel_msg_level_t msg_level = is_user ? USER_FAULT : KERNEL_PANIC;
+    kout_panic(msg_level, "\nPAGE FAULT\n");
+    kout_panic(msg_level, "\nCORE %d", curr_core);
+
+    if (is_user && task) {
+        kout_panic(msg_level, ", TID %d, TGID %d", (int)task->tid, (int)task->tgid);
+    }
+
+    kout_panic(msg_level, ", CS %x", regs->iret_cs);
+    kout_panic(msg_level, ", CR3 %p:", get_cr3_addr());
+
     // Output an error message with details about the page fault.
-    kout_panic(KERNEL_PANIC, "\nPage fault! ( ");
-    if (present) kout_panic(KERNEL_PANIC, "Page not present, ");
-    if (rw) kout_panic(KERNEL_PANIC, "Not writable, ");
-    if (us) kout_panic(KERNEL_PANIC, "User-mode, ");
-    if (reserved) kout_panic(KERNEL_PANIC, "Reserved, ");
-    if (id) kout_panic(KERNEL_PANIC, "Instruction fetch, ");
-    if (present || reserved) kout_panic(KERNEL_PANIC, ") at address %p\n", faulting_address);
+    kout_panic(msg_level, "\nPage fault! ( ");
+    if (present) kout_panic(msg_level, "Page not present, ");
+    if (rw) kout_panic(msg_level, "Not writable, ");
+    if (us) kout_panic(msg_level, "User-mode, ");
+    if (reserved) kout_panic(msg_level, "Reserved, ");
+    if (id) kout_panic(msg_level, "Instruction fetch, ");
+    if (present || reserved) kout_panic(msg_level, ") at address %p\n", faulting_address);
     else
-        kout_panic(KERNEL_PANIC, ") at address %p, paddr %p\n", faulting_address,
+        kout_panic(msg_level, ") at address %p, paddr %p\n", faulting_address,
                    get_physaddr(faulting_address, current[get_curr_core()]->mm_to_use));
 
-    kout_panic(KERNEL_PANIC, "RIP: %p, RSP: %p, RFLAGS: %p, CR3: %p\n", regs->iret_rip, regs->iret_rsp,
-               regs->iret_rflags, get_cr3_addr());
+    kout_panic(msg_level, "RIP: %p, RSP: %p, RFLAGS: %p, CR3: %p\n", regs->iret_rip, regs->iret_rsp, regs->iret_rflags,
+               get_cr3_addr());
+
+    return 1;
 }
 
 static void gpf_handler(registers_t *regs) {
@@ -125,7 +172,7 @@ static void dump_machine_check_msrs() {
     }
 }
 
-__attribute__((noreturn)) void exception_handler(registers_t *regs) {
+void exception_handler(registers_t *regs) {
     // asm volatile ("cli; hlt"); // Completely hangs the computer
 
     bool is_user                 = (regs->iret_cs & CS_MASK) == USER_CS;
@@ -139,18 +186,21 @@ __attribute__((noreturn)) void exception_handler(registers_t *regs) {
 
     uint32_t curr_core = get_curr_core();
 
-    kout_panic(msg_level, "\nCORE %d", curr_core);
+    // Skip the prints if this is a page fault, as the handler will try to recover before printing if it fails
+    if (regs->int_no != 14) {
+        kout_panic(msg_level, "\nCORE %d", curr_core);
 
-    if (is_user && current[curr_core]) {
-        kout_panic(msg_level, ", TID %d, TGID %d", (int)current[curr_core]->tid, (int)current[curr_core]->tgid);
+        if (is_user && current[curr_core]) {
+            kout_panic(msg_level, ", TID %d, TGID %d", (int)current[curr_core]->tid, (int)current[curr_core]->tgid);
+        }
+
+        kout_panic(msg_level, ", CS %x", regs->iret_cs);
+        kout_panic(msg_level, ", CR3 %p:", get_cr3_addr());
     }
 
-    kout_panic(msg_level, ", CS %x", regs->iret_cs);
-    kout_panic(msg_level, ", CR3 %p:", get_cr3_addr());
-
     if (regs->int_no == 14) {
-        kout_panic(msg_level, "\nPAGE FAULT\n");
-        page_fault_handler(regs);
+        if (!page_fault_handler(regs, is_user)) return;
+        curr_core = get_curr_core(); // Page fault handler may have switched cores
     } else if (regs->int_no == 13) {
         kout_panic(msg_level, "\nGPF ERROR\n");
         gpf_handler(regs);

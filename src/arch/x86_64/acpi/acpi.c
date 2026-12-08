@@ -69,7 +69,8 @@ static void *acpi_map_table_mem(physptr_t phys, size_t size) {
     if (!vmlookup(phys_to_virt(phys - offset), kernel_mm)) {
         int res;
         // ACPI tables don't need to be strong uncacheable
-        if ((res = vmmap(phys - offset, phys_to_virt(phys - offset), size + offset, VMA_RW, NULL, kernel_mm))) {
+        if ((res = vmmap(phys - offset, phys_to_virt(phys - offset), size + offset, VMA_RW | VMA_TYPE_NON_ANON, NULL,
+                         kernel_mm))) {
             panic("acpi_map_table_mem(): vmmap failed with error %d!\n", res);
         }
     }
@@ -132,8 +133,8 @@ void acpi_init() {
     // Map the memory for the local apic (each cpu has one, but the address is the same)
     kout(KERNEL_INFO, "lapic addr: %p\n\n", madt_header_global->lapic_address);
     LAPIC_BASE = phys_to_virt(madt_header_global->lapic_address);
-    int res    = vmmap(madt_header_global->lapic_address, (void *)LAPIC_BASE, PAGE_LEN, VMA_RW | VMA_UC_STRONG, NULL,
-                       kernel_mm);
+    int res    = vmmap(madt_header_global->lapic_address, (void *)LAPIC_BASE, PAGE_LEN,
+                       VMA_RW | VMA_UC_STRONG | VMA_TYPE_NON_ANON, NULL, kernel_mm);
     if (res) {
         panic("acpi_init(): vmmap failed with res %d!\n", res);
     }

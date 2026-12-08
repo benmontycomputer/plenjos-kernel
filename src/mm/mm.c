@@ -108,7 +108,6 @@ mm_t *mm_clone(mm_t *mm) {
             new_mm = NULL;
             goto cleanup;
         }
-        rbtree_insert(&new_mm->tree, &vma->node);
 
         node = rbtree_next(node);
     }

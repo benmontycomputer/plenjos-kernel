@@ -1,9 +1,14 @@
 #include "arch/x86_64/apic/apic.h"
 #include "arch/x86_64/irq.h"
 #include "cpu/cpu.h"
+#include "lib/kmalloc.h"
 #include "lib/special_mem/fixed_size_allocator.h"
 #include "lib/stdio.h"
 #include "mm/mm.h"
+#include "proc/scheduler.h"
+#include "proc/shm.h"
+#include "proc/task.h"
+#include "syscall/syscall_helpers.h"
 
 #include <stdint.h>
 
@@ -44,6 +49,33 @@ vm_area_t *vmlookup(void *virt, mm_t *mm) {
     return res;
 }
 
+static uint64_t pt_flags_from_vma_flags(vma_flags_t flags) {
+    return PAGE_FLAG_PRESENT | PAGE_FLAG_WRITE | ((flags & VMA_USER) ? PAGE_FLAG_USER : 0);
+}
+
+static uint64_t page_flags_from_vma_flags(vma_flags_t flags) {
+    uint64_t page_flags = 0;
+    if (flags & VMA_USER) {
+        page_flags |= PAGE_FLAG_USER;
+        if ((flags & VMA_TYPE_MASK) == VMA_TYPE_NON_ANON) {
+            page_flags |= PAGE_FLAG_PRESENT;
+        }
+    } else {
+        page_flags |= PAGE_FLAG_PRESENT;
+    }
+    if (flags & VMA_RW) {
+        page_flags |= PAGE_FLAG_WRITE;
+    }
+    if (!(flags & VMA_EXEC)) {
+        page_flags |= PAGE_FLAG_NX;
+    }
+    if (flags & VMA_UC_STRONG) {
+        page_flags |= PAGE_FLAG_CACHE_DISABLE | PAGE_FLAG_WRITE_THROUGH;
+    }
+
+    return page_flags;
+}
+
 // Does everything except mapping pages and inserting into the tree
 static int _vm_prepare_range_nolock(void *virt_start, size_t len, vma_flags_t requested_flags, mm_t *mm,
                                     uint64_t *pt_flags_out, uint64_t *page_flags_out, ptr_t *start_out, ptr_t *end_out,
@@ -54,19 +86,15 @@ static int _vm_prepare_range_nolock(void *virt_start, size_t len, vma_flags_t re
         return -EINVAL;
     }
 
-    ptr_t start = (ptr_t)virt_start & ~0xFFF;
-    ptr_t end   = (start + len + ((ptr_t)virt_start - start) + PAGE_LEN - 1) & ~0xFFF;
+    ptr_t start = (ptr_t)virt_start & ~0xFFFULL;
+    ptr_t end   = (start + len + ((ptr_t)virt_start - start) + PAGE_LEN - 1) & ~0xFFFULL;
     if (_vmlookup_range_is_occupied_nolock(start, end, mm)) {
         return -EEXIST;
     }
 
-    uint64_t pt_flags = PAGE_FLAG_PRESENT | PAGE_FLAG_WRITE;
-
     if (start <= USER_END_ADDR && (end - 1) <= USER_END_ADDR) {
         // In bounds
-        if (requested_flags & VMA_USER) {
-            pt_flags |= PAGE_FLAG_USER;
-        } else {
+        if (!(requested_flags & VMA_USER)) {
             return -EFAULT;
         }
     } else if (start >= KERNEL_START_ADDR && (end - 1) <= KERNEL_END_ADDR) {
@@ -84,31 +112,26 @@ static int _vm_prepare_range_nolock(void *virt_start, size_t len, vma_flags_t re
         return -ENOMEM;
     }
 
-    uint64_t page_flags = PAGE_FLAG_PRESENT;
     if (requested_flags & VMA_USER) {
-        page_flags |= PAGE_FLAG_USER;
         vma->flags |= VMA_USER;
     }
     if (requested_flags & VMA_RW) {
-        page_flags |= PAGE_FLAG_WRITE;
         vma->flags |= VMA_RW;
     }
-    if (!(requested_flags & VMA_EXEC)) {
-        page_flags |= PAGE_FLAG_NX;
-    } else {
+    if (requested_flags & VMA_EXEC) {
         vma->flags |= VMA_EXEC;
     }
     if (requested_flags & VMA_UC_STRONG) {
         vma->flags |= VMA_UC_STRONG;
-        page_flags |= PAGE_FLAG_CACHE_DISABLE | PAGE_FLAG_WRITE_THROUGH;
     }
+    vma->flags |= (requested_flags & VMA_TYPE_MASK);
 
     vma->start = start;
     vma->end   = end;
     vma->mm    = mm;
 
-    *pt_flags_out   = pt_flags;
-    *page_flags_out = page_flags;
+    *pt_flags_out   = pt_flags_from_vma_flags(vma->flags);
+    *page_flags_out = page_flags_from_vma_flags(vma->flags);
     *start_out      = start;
     *end_out        = end;
 
@@ -129,10 +152,14 @@ static inline int map_page(physptr_t phys, ptr_t virt, uint64_t pt_flags, uint64
                            physptr_t *phys_out) {
     int res = 0;
     if (!phys) {
-        phys = find_next_free_frame();
-        if (!phys) {
-            res = -ENOMEM;
-            goto cleanup;
+        if ((page_flags & PAGE_FLAG_PRESENT)) {
+            phys = find_next_free_frame();
+            if (!phys) {
+                res = -ENOMEM;
+                goto cleanup;
+            }
+        } else {
+            phys = SWAP_FRAME_UNMAPPED;
         }
     }
 
@@ -144,7 +171,7 @@ static inline int map_page(physptr_t phys, ptr_t virt, uint64_t pt_flags, uint64
     // Search for a page directory pointer table; create if not found
     if (!pte_present(mm->pml4[i_pml4])) {
         // Allocate a new page directory pointer table and add it to the pml4 table
-        pdpt_table       = alloc_paging_node();
+        pdpt_table = alloc_paging_node();
         if (!pdpt_table) return -ENOMEM;
         mm->pml4[i_pml4] = pte_make(virt_to_phys(pdpt_table), pt_flags);
     } else {
@@ -155,7 +182,7 @@ static inline int map_page(physptr_t phys, ptr_t virt, uint64_t pt_flags, uint64
     // Search for a page directory table; create if not found
     if (!pte_present(pdpt_table[i_pdpt])) {
         // Allocate a new page directory table and add it to the page directory pointer table
-        pd_table           = alloc_paging_node();
+        pd_table = alloc_paging_node();
         if (!pd_table) return -ENOMEM;
         pdpt_table[i_pdpt] = pte_make(virt_to_phys(pd_table), pt_flags);
     } else {
@@ -166,7 +193,7 @@ static inline int map_page(physptr_t phys, ptr_t virt, uint64_t pt_flags, uint64
     // Search for a page table; create if not found
     if (!pte_present(pd_table[i_pd])) {
         // Allocate a new page table and add it to the page directory table
-        pt_table       = alloc_paging_node();
+        pt_table = alloc_paging_node();
         if (!pt_table) return -ENOMEM;
         pd_table[i_pd] = pte_make(virt_to_phys(pt_table), pt_flags);
     } else {
@@ -174,8 +201,16 @@ static inline int map_page(physptr_t phys, ptr_t virt, uint64_t pt_flags, uint64
         pt_table = pte_to_table(pd_table[i_pd]);
     }
 
-    pt_table[i_pt] = pte_make(phys, page_flags);
-    if (zero) {
+    if (page_flags & PAGE_FLAG_PRESENT) {
+        pt_table[i_pt] = pte_make(phys, page_flags);
+    } else {
+        if (phys & PAGE_FLAG_PRESENT) {
+            panic("map_page(): trying to map non-present page, but phys has the present bit set!\n");
+        }
+        pt_table[i_pt] = phys;
+    }
+
+    if (zero && (page_flags & PAGE_FLAG_PRESENT)) {
         memset(phys_to_virt(phys), 0, PAGE_LEN);
     }
 
@@ -260,17 +295,36 @@ cleanup:
     return res;
 }
 
-// Releases a VMA's frames and the VMA itself. Only use when destroying an mm.
-void vm_destroy_area(vm_area_t *vma) {
-    if (!(vma->flags & VMA_NON_ANON)) {
+static void vma_unref_backing(vm_area_t *vma) {
+    switch (vma->flags & VMA_TYPE_MASK) {
+    case VMA_TYPE_ANON: {
         for (ptr_t v = vma->start; v < vma->end; v += PAGE_LEN) {
             physptr_t phys = get_physaddr(v, vma->mm);
             if (phys) {
                 phys_mem_unref_frame(phys_to_frame(phys));
             }
         }
+        break;
     }
+    case VMA_TYPE_NON_ANON: {
+        // Do nothing
+        break;
+    }
+    case VMA_TYPE_SHM: {
+        // TODO: free the shm
+        break;
+    }
+    case VMA_TYPE_FILE:
+    default: {
+        panic("vm_destroy_area(): invalid shared vma type %u!\n", vma->flags & VMA_TYPE_MASK);
+        break;
+    }
+    }
+}
 
+// Releases a VMA's frames and the VMA itself, without updating any page tables.
+void vm_destroy_area(vm_area_t *vma) {
+    vma_unref_backing(vma);
     fsa_free(&_vma_fsa, vma);
 }
 
@@ -285,6 +339,8 @@ static bool page_table_reap_if_empty(pte_t *table) {
 void vmfree(vm_area_t *vma, mm_t *mm) {
     rwsem_acquire_write(&mm->lock);
 
+    vma_unref_backing(vma);
+
     int res = rbtree_remove(&mm->tree, &vma->node);
     if (res) {
         panic("vmfree(): couldn't remove from tree!\n");
@@ -293,17 +349,7 @@ void vmfree(vm_area_t *vma, mm_t *mm) {
     uint32_t i_pml4, i_pdpt, i_pd, i_pt;
     pte_t *pdpt_table, *pd_table, *pt_table;
 
-    bool should_unref = !(vma->flags & VMA_NON_ANON);
-
     for (ptr_t v = vma->start; v < vma->end; v += PAGE_LEN) {
-        physptr_t phys = get_physaddr(v, mm);
-
-        if (!phys) {
-            kout(KERNEL_PANIC, "free_virtual_memory(): couldn't get mapping for virt %p (mm %p)\n", v, mm);
-        }
-
-        if (should_unref) phys_mem_unref_frame(phys_to_frame(phys));
-
         addr_split(v, &i_pml4, &i_pdpt, &i_pd, &i_pt);
 
         // Search for a page directory pointer table; create if not found
@@ -343,6 +389,8 @@ void vmfree(vm_area_t *vma, mm_t *mm) {
     flush_tlb_range(vma->start, vma->end, mm);
 
     rwsem_release_write(&mm->lock);
+
+    fsa_free(&_vma_fsa, vma);
 }
 
 static inline void flush_ipi_all() {
@@ -394,7 +442,9 @@ int vmmap(physptr_t phys_start, void *virt_start, size_t len, vma_flags_t reques
         goto cleanup;
     }
 
-    vma->flags |= VMA_NON_ANON;
+    if (!(requested_flags & VMA_TYPE_MASK) || (requested_flags & VMA_TYPE_MASK) == VMA_TYPE_ANON) {
+        panic("vmmap() called without a type or with anon type!\n");
+    }
 
     // The entire area is clear
     // Map as many pages as needed to fill the range
@@ -436,30 +486,49 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
     if (start != old_vma->start || end != old_vma->end || old_vma->end <= old_vma->start) {
         panic("vma_clone_nolock(): start %p->%p or end %p->%p not proper!\n", old_vma->start, start, old_vma->end, end);
     }
-    if (old_vma->flags & VMA_NON_ANON) {
+
+    res = rbtree_insert(&dest->tree, &vma->node);
+    if (res) {
+        panic("vma_clone_nolock(): rbtree_insert returned %d!\n", res);
+    }
+
+    if ((old_vma->flags & VMA_TYPE_MASK) != VMA_TYPE_ANON) {
         // Direct map
-        for (ptr_t pos = start; pos < end; pos += PAGE_LEN) {
-            physptr_t old_phys = get_physaddr(pos, src);
-            if (!old_phys) {
-                panic("vma_clone_nolock(): vma not fully mapped at %p!\n", pos);
+        switch (old_vma->flags & VMA_TYPE_MASK) {
+        case (VMA_TYPE_NON_ANON): {
+            for (ptr_t pos = start; pos < end; pos += PAGE_LEN) {
+                physptr_t old_phys = get_physaddr(pos, src);
+                if (!old_phys) {
+                    panic("vma_clone_nolock(): vma not fully mapped at %p!\n", pos);
+                }
+                res = map_page(old_phys, pos, pt_flags, page_flags, false, dest, NULL);
+                if (res) {
+                    kout(KERNEL_WARN, "vma_clone_nolock(): map_page() failure, res %d\n", res);
+                    int res2 = rbtree_remove(&dest->tree, &vma->node);
+                    if (res2) panic("vma_clone_nolock(): errored with res %d, and then couldn't remove from tree with res %d!\n", res, res2);
+                    cleanup_frames_no_unref(start, pos, dest);
+                    fsa_free(&_vma_fsa, vma);
+                    vma = NULL;
+                    goto cleanup;
+                }
             }
-            res = map_page(old_phys, pos, pt_flags, page_flags, false, dest, NULL);
-            if (res) {
-                kout(KERNEL_WARN, "vma_clone_nolock(): map_page() failure, res %d\n", res);
-                cleanup_frames_no_unref(start, pos, dest);
-                fsa_free(&_vma_fsa, vma);
-                vma = NULL;
-                goto cleanup;
-            }
+            break;
+        }
+        // TODO: important: handle other types
+        default: {
+            panic("vma_clone_nolock(): unsupported vma type %u!\n", vma->flags & VMA_TYPE_MASK);
+            break;
+        }
         }
     } else {
         // Copy
         // TODO: copy-on-write
         for (ptr_t pos = start; pos < end; pos += PAGE_LEN) {
-            physptr_t phys;
-            res = map_page(0ULL, pos, pt_flags, page_flags, false, dest, &phys);
+            res = map_page(0ULL, pos, pt_flags, page_flags, false, dest, NULL);
             if (res) {
                 kout(KERNEL_WARN, "vma_clone_nolock(): map_page() failure, res %d\n", res);
+                int res2 = rbtree_remove(&dest->tree, &vma->node);
+                if (res2) panic("vma_clone_nolock(): errored with res %d, and then couldn't remove from tree with res %d!\n", res, res2);
                 cleanup_frames(start, pos, dest);
                 fsa_free(&_vma_fsa, vma);
                 vma = NULL;
@@ -467,11 +536,24 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
             }
 
             physptr_t old_phys = get_physaddr(pos, src);
-            if (!old_phys) {
-                panic("vma_clone_nolock(): vma not fully mapped at %p!\n", pos);
+            if (old_phys) {
+                res = copy_to_user_buf((void *)pos, phys_to_virt(old_phys), PAGE_LEN, true, dest);
+                if (res) {
+                    if (res == -ENOMEM) {
+                        kout(KERNEL_WARN, "OOM: vma_clone_nolock(): copy_to_user_buf() failed!\n");
+                        int res2 = rbtree_remove(&dest->tree, &vma->node);
+                        if (res2) panic("vma_clone_nolock(): errored with res %d, and then couldn't remove from tree with res %d!\n", res, res2);
+                        cleanup_frames(start, pos + PAGE_LEN, dest);
+                        fsa_free(&_vma_fsa, vma);
+                        vma = NULL;
+                        goto cleanup;
+                    } else {
+                        panic("vma_clone_nolock(): copy_to_user_buf() failed (res %d)!\n", res);
+                    }
+                }
+            } else if (page_flags_from_vma_flags(old_vma->flags) & PAGE_FLAG_PRESENT) {
+                panic("vma_clone_nolock(): should be present but not!\n");
             }
-
-            memcpy(phys_to_virt(phys), phys_to_virt(old_phys), PAGE_LEN);
         }
     }
 
@@ -481,6 +563,27 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
 cleanup:
     if (out) *out = vma;
     return res;
+}
+
+// For swapping pages in/out
+static pte_t get_pte(ptr_t virt, mm_t *mm) {
+    uint32_t pml4_index, pdpt_index, pd_index, pt_index;
+
+    addr_split(virt, &pml4_index, &pdpt_index, &pd_index, &pt_index);
+
+    pte_t pml4_entry = mm->pml4[pml4_index];
+
+    if (!pte_present(pml4_entry)) return 0;
+
+    pte_t pdpt_entry = pte_to_table(pml4_entry)[pdpt_index];
+
+    if (!pte_present(pdpt_entry) || (pdpt_entry & PAGE_FLAG_PS)) return 0;
+
+    pte_t pd_entry = pte_to_table(pdpt_entry)[pd_index];
+
+    if (!pte_present(pd_entry) || (pd_entry & PAGE_FLAG_PS)) return 0;
+
+    return pte_to_table(pd_entry)[pt_index];
 }
 
 physptr_t get_physaddr(ptr_t virt, mm_t *mm) {
@@ -508,7 +611,7 @@ physptr_t get_physaddr(ptr_t virt, mm_t *mm) {
 
     if (!pte_present(pte)) return 0;
 
-    return (pte_to_phys(pte)) + (virt & 0xFFF);
+    return (pte_to_phys(pte)) + (virt & 0xFFFULL);
 }
 
 uint32_t get_physaddr32(ptr_t virt, mm_t *mm) {
@@ -520,4 +623,160 @@ uint32_t get_physaddr32(ptr_t virt, mm_t *mm) {
     }
 
     return phys & 0xFFFFFFFF;
+}
+
+int vm_page_fault_handler(mm_t *mm, ptr_t faulting_addr) {
+    rwsem_acquire_write(&mm->lock);
+
+    int res        = 0;
+    vm_area_t *vma = _vmlookup_nolock((void *)faulting_addr, mm);
+    if (!vma) {
+        res = -EFAULT;
+        goto finish;
+    }
+
+    // TODO: swap in
+    pte_t pte = get_pte(faulting_addr, mm);
+    if (!pte) {
+        res = -EFAULT;
+        goto finish;
+    } else if (pte_present(pte)) {
+        // Something mapped it while this was waiting to run
+        goto finish;
+    }
+
+    if (pte == SWAP_FRAME_UNMAPPED) {
+        uint64_t page_flags = page_flags_from_vma_flags(vma->flags);
+        uint64_t pt_flags   = pt_flags_from_vma_flags(vma->flags);
+        if (page_flags & PAGE_FLAG_PRESENT) {
+            panic("vm_page_fault_handler(): the page for vaddr %p should have always been present (not swappable)!\n",
+                  faulting_addr);
+        }
+        res = map_page(0, faulting_addr & ~0xFFFULL, pt_flags, page_flags | PAGE_FLAG_PRESENT, true, mm, NULL);
+        goto finish;
+    }
+
+    res = -EFAULT;
+
+finish:
+    rwsem_release_write(&mm->lock);
+    return res;
+}
+
+int copy_to_user_buf(void *dest, const void *src, size_t count, bool override_write_check, mm_t *mm) {
+    size_t first_page_len = PAGE_LEN - ((uint64_t)dest % PAGE_LEN);
+    size_t last_page_len  = ((uint64_t)dest + count) % PAGE_LEN;
+
+    uint64_t offs = 0;
+
+    int res = 0;
+
+    rwsem_acquire_read(&mm->lock);
+    while (offs < count) {
+        uint64_t addr = (uint64_t)dest + offs;
+
+        vm_area_t *vma = _vmlookup_nolock((void *)addr, mm);
+        if (!vma) {
+            res = -EFAULT;
+            goto ret;
+        }
+        if (!(vma->flags & VMA_USER)) {
+            res = -EFAULT;
+            goto ret;
+        }
+        if (!(vma->flags & VMA_RW) && !override_write_check) {
+            res = -EFAULT;
+            goto ret;
+        }
+
+        physptr_t phys = get_physaddr(addr, mm);
+        if (!phys) {
+            rwsem_release_read(&mm->lock);
+            res = vm_page_fault_handler(mm, addr);
+            rwsem_acquire_read(&mm->lock);
+            if (res) {
+                goto ret;
+            } else {
+                // Don't adjust offs; just try again
+                continue;
+            }
+        }
+        void *dest = phys_to_virt(phys);
+
+        if (offs == 0) {
+            // First page (or we only need 1 page); might not have to write a full page
+            size_t to_copy = (count < first_page_len) ? count : first_page_len;
+            memcpy(dest, (const uint8_t *)src + offs, to_copy);
+            offs += to_copy;
+        } else if (offs + PAGE_LEN > count) {
+            // Last page; might not have to write a full page
+            memcpy(dest, (const uint8_t *)src + offs, last_page_len);
+            offs += last_page_len;
+        } else {
+            // Full page
+            memcpy(dest, (const uint8_t *)src + offs, PAGE_LEN);
+            offs += PAGE_LEN;
+        }
+    }
+
+ret:
+    rwsem_release_read(&mm->lock);
+    return res;
+}
+
+int copy_to_kernel_buf(void *dest, const void *src, size_t count, mm_t *mm) {
+    size_t first_page_len = PAGE_LEN - ((uint64_t)src % PAGE_LEN);
+    size_t last_page_len  = ((uint64_t)src + count) % PAGE_LEN;
+
+    uint64_t offs = 0;
+
+    int res = 0;
+
+    rwsem_acquire_read(&mm->lock);
+    while (offs < count) {
+        uint64_t addr = (uint64_t)src + offs;
+
+        vm_area_t *vma = _vmlookup_nolock((void *)addr, mm);
+        if (!vma) {
+            res = -EFAULT;
+            goto ret;
+        }
+        if (!(vma->flags & VMA_USER)) {
+            res = -EFAULT;
+            goto ret;
+        }
+
+        physptr_t phys = get_physaddr(addr, mm);
+        if (!phys) {
+            rwsem_release_read(&mm->lock);
+            res = vm_page_fault_handler(mm, addr);
+            rwsem_acquire_read(&mm->lock);
+            if (res) {
+                goto ret;
+            } else {
+                // Don't adjust offs; just try again
+                continue;
+            }
+        }
+        void *src = phys_to_virt(phys);
+
+        if (offs == 0) {
+            // First page (or we only need 1 page); might not have to read a full page
+            size_t to_copy = (count < first_page_len) ? count : first_page_len;
+            memcpy((uint8_t *)dest + offs, src, to_copy);
+            offs += to_copy;
+        } else if (offs + PAGE_LEN > count) {
+            // Last page; might not have to read a full page
+            memcpy((uint8_t *)dest + offs, src, last_page_len);
+            offs += last_page_len;
+        } else {
+            // Full page
+            memcpy((uint8_t *)dest + offs, src, PAGE_LEN);
+            offs += PAGE_LEN;
+        }
+    }
+
+ret:
+    rwsem_release_read(&mm->lock);
+    return res;
 }

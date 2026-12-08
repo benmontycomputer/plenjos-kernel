@@ -272,7 +272,10 @@ void kmain(void) {
 
     debug_serial = true;
 
-    execute("/bin/init", init_task, 0, NULL, 0, NULL, NULL);
+    res = execute("/bin/init", init_task, 0, NULL, 0, NULL, NULL);
+    if (res) {
+        panic("Failed to execute /bin/init: res %d\n", res);
+    }
 
     cpu_scheduler_task();
 }

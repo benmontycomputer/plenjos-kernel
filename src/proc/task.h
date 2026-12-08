@@ -4,6 +4,7 @@
 #include "lib/structures/rbtree.h"
 #include "lib/sync.h"
 #include "mm/mm.h"
+#include "proc/shm.h"
 #include "vfs/vfs.h"
 
 #include <stddef.h>
@@ -69,6 +70,7 @@ struct task {
     mm_t *mm_to_use;
 
     task_handles_t *handles;
+    struct shm *shm_head;
 
     uid_t uid;
     char *cwd; // Page-aligned; 4096 bytes

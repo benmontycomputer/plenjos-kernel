@@ -132,9 +132,9 @@ typedef enum {
     // Blocks the calling task for at least `ms` milliseconds. Return value is unspecified.
     SYSCALL_SLEEP,
 
-    // NOT IMPLEMENTED
+    // int shm_alloc(size_t len)
     SYSCALL_SHM_ALLOC,
-    // NOT IMPLEMENTED
+    // void *shm_map
     SYSCALL_SHM_MAP,
     // NOT IMPLEMENTED
     SYSCALL_SHM_UNMAP,
@@ -192,5 +192,8 @@ typedef uint8_t syscall_memmap_flags_t;
 #define SYSCALL_MEMMAP_FLAG_WR    0x1
 #define SYSCALL_MEMMAP_FLAG_EX    0x2
 #define SYSCALL_MEMMAP_FLAG_FIXED 0x4
+
+typedef uint8_t syscall_shm_flags_t;
+#define SYSCALL_SHM_FLAG_READONLY_OTHERS 0x1
 
 #endif /* _PLENJOS_SYSCALL_H */

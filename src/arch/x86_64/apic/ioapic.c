@@ -42,7 +42,7 @@ static void ioapic_add(uint64_t phys, uint32_t gsi_base) {
 
     uint64_t page = phys & ~(uint64_t)0xFFF;
 
-    int res = vmmap(page, phys_to_virt(page), PAGE_LEN, VMA_RW | VMA_UC_STRONG, NULL, kernel_mm);
+    int res = vmmap(page, phys_to_virt(page), PAGE_LEN, VMA_RW | VMA_UC_STRONG | VMA_TYPE_NON_ANON, NULL, kernel_mm);
     if (res) {
         panic("enable_ioapic(): vmmap failed with res %d!\n", res);
     }

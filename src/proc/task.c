@@ -9,11 +9,11 @@
 #include "arch/x86_64/irq.h"
 #include "cpu/cpu.h"
 #include "exec/elf.h"
+#include "lib/kmalloc.h"
 #include "lib/special_mem/fixed_size_allocator.h"
 #include "lib/stdio.h"
 #include "lib/string.h"
 #include "lib/structures/rbtree.h"
-#include "lib/kmalloc.h"
 #include "mm/mm.h"
 #include "proc/scheduler.h"
 #include "syscall/syscall_helpers.h"
@@ -414,17 +414,10 @@ int execute(const char *path, task_t *task, int argc, char *const *argv, int env
     }
     uint64_t ustack_top = (uint64_t)user_stack->end;
 
-    // Everything we are about to do fits in the top page of the stack.
-    uint64_t stack_top_phys = get_physaddr(ustack_top - PAGE_LEN, new_mm);
-    if (!stack_top_phys) {
-        mm_unref(new_mm);
-        return -ENOMEM;
-    }
-    uint64_t *rsp_og = (uint64_t *)((ptr_t)phys_to_virt(stack_top_phys) + 0x1000);
-
     // Initial user stack, SysV-style (what crt0/ld.so expect), lowest address first:
     //   argc | argv[0..argc-1] | NULL | envp[0..envc-1] | NULL | (pad) | ...strings...
-    // The strings sit at the top of the page; the pointer array sits directly below them.
+    // The strings sit at the top of the stack; the pointer array sits directly below them.
+    // The whole block is built in a temporary kernel buffer, then copied to the user stack in one go.
     size_t strings_len = 0;
     for (int i = 0; i < argc; i++) strings_len += EXEC_ALIGN8(strlen(argv[i]) + 1);
     for (int i = 0; i < envc; i++) strings_len += EXEC_ALIGN8(strlen(envp[i]) + 1);
@@ -432,33 +425,46 @@ int execute(const char *path, task_t *task, int argc, char *const *argv, int env
     size_t qwords = 1 + (size_t)(argc + 1) + (size_t)(envc + 1);
     qwords        = (qwords + 1) & ~1ULL; // even, so rsp is 16-byte aligned
 
-    uint8_t *strings_base = (uint8_t *)(((uint64_t)rsp_og - strings_len) & ~0xFULL);
-    uint64_t *sp          = (uint64_t *)(strings_base - qwords * sizeof(uint64_t));
+    uint64_t user_strings_base = (ustack_top - strings_len) & ~0xFULL;
+    uint64_t user_rsp          = user_strings_base - qwords * sizeof(uint64_t);
+    size_t block_len           = (size_t)(ustack_top - user_rsp);
 
-#define EXEC_USER_ADDR(kptr) (ustack_top - ((uint64_t)rsp_og - (uint64_t)(kptr)))
+    uint8_t *block = kmalloc_heap(block_len);
+    if (!block) {
+        mm_unref(new_mm);
+        return -ENOMEM;
+    }
+    memset(block, 0, block_len); // also provides the NULL terminators and padding
 
-    memset(sp, 0, qwords * sizeof(uint64_t)); // also provides the NULL terminators and padding
+    // Offset into block of a user address
+#define EXEC_BLOCK_OFFS(uaddr) ((size_t)((uaddr) - user_rsp))
 
-    sp[0] = (uint64_t)argc;
+    uint64_t *sp = (uint64_t *)block;
+    sp[0]        = (uint64_t)argc;
 
-    uint8_t *cursor = strings_base;
+    uint64_t ucursor = user_strings_base;
     for (int i = 0; i < argc; i++) {
         size_t len = strlen(argv[i]) + 1;
-        memcpy(cursor, argv[i], len);
-        sp[1 + i]  = EXEC_USER_ADDR(cursor);
-        cursor    += EXEC_ALIGN8(len);
+        memcpy(block + EXEC_BLOCK_OFFS(ucursor), argv[i], len);
+        sp[1 + i]  = ucursor;
+        ucursor   += EXEC_ALIGN8(len);
     }
     // sp[1 + argc] is the argv NULL terminator
     for (int i = 0; i < envc; i++) {
         size_t len = strlen(envp[i]) + 1;
-        memcpy(cursor, envp[i], len);
-        sp[2 + argc + i]  = EXEC_USER_ADDR(cursor);
-        cursor           += EXEC_ALIGN8(len);
+        memcpy(block + EXEC_BLOCK_OFFS(ucursor), envp[i], len);
+        sp[2 + argc + i]  = ucursor;
+        ucursor          += EXEC_ALIGN8(len);
     }
     // sp[2 + argc + envc] is the envp NULL terminator
+#undef EXEC_BLOCK_OFFS
 
-    uint64_t user_rsp = EXEC_USER_ADDR(sp);
-#undef EXEC_USER_ADDR
+    res = copy_to_user_buf((void *)user_rsp, block, block_len, false, new_mm);
+    kfree_heap(block);
+    if (res) {
+        mm_unref(new_mm);
+        return res < 0 ? res : -EFAULT;
+    }
 
     // Nothing can fail from here on, so switch the task over to the new image
     bool irq        = irq_save();

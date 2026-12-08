@@ -15,7 +15,6 @@ extern uint64_t PHYS_MEM_USABLE_LENGTH;
 extern uint64_t PHYS_MEM_USABLE_START;
 extern uint64_t PHYS_MEM_USABLE_END;
 
-extern struct kernel_memory_map memmap;
 extern uint64_t phys_mem_frame_map_size;
 
 #define FRAME_FLAG_USABLE 0x800000
@@ -31,10 +30,12 @@ typedef struct {
 extern phys_mem_free_frame_t *phys_mem_frame_map;
 extern phys_mem_free_frame_t *phys_mem_frame_map_next_free;
 
-typedef struct kernel_memory_map {
+typedef struct {
     size_t mem_entry_count;
     struct limine_memmap_entry **mem_entries;
 } kernel_memory_map_t;
+
+extern kernel_memory_map_t memmap;
 
 /* End physical */
 
@@ -76,12 +77,17 @@ extern uint64_t PHYS_MEM_HEAD;
 
 typedef uint8_t vma_flags_t;
 
-#define VMA_RW   0x01
-#define VMA_USER 0x02
-#define VMA_EXEC 0x04
+#define VMA_RW        0x01
+#define VMA_USER      0x02
+#define VMA_EXEC      0x04
+#define VMA_UC_STRONG 0x08
 
-#define VMA_UC_STRONG 0x10
-#define VMA_NON_ANON  0x20 // If this is set, don't unref the frame on vmfree()
+#define VMA_TYPE_MASK 0x30
+
+#define VMA_TYPE_ANON     0x00 // Ordinary mappings
+#define VMA_TYPE_SHM      0x10 // Shared memory mappings
+#define VMA_TYPE_FILE     0x20 // File mappings
+#define VMA_TYPE_NON_ANON 0x30 // Catch-all for memory that isn't regular, useable memory
 
 // For vmalloc() only
 #define VMALLOC_ZERO  0x40 // Automatically set by memmap syscall
@@ -90,7 +96,7 @@ typedef uint8_t vma_flags_t;
 extern uint64_t TSS_STACK_ADDR;
 extern uint64_t KERNEL_HEAP_START_ADDR;
 
-typedef struct mm {
+typedef struct {
     uint64_t cr3; // Must be first
 
     pte_t *pml4;
@@ -110,6 +116,7 @@ typedef struct {
     mm_t *mm;
 
     vma_flags_t flags;
+    void *backing;
 
     /**
      * Got this idea from linux; this stores the largest gap of free virtual memory to the left of this area.
@@ -117,5 +124,7 @@ typedef struct {
      */
     unsigned long largest_left_gap;
 } vm_area_t;
+
+#define SWAP_FRAME_UNMAPPED (~(uint64_t)PAGE_FLAG_PRESENT)
 
 /* End virtual */

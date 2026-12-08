@@ -9,94 +9,9 @@
 #include "plenjos/limits.h"
 #include "proc/task.h"
 
+// TODO: important: any lazily mapped pages should be mapped by these functions
+
 // TODO: any attempts to read/write from an out-of-bounds buffer should kill the process (segfault?)
-
-int copy_to_user_buf(void *dest, const void *src, size_t count, bool override_write_check, mm_t *mm) {
-    size_t first_page_len = PAGE_LEN - ((uint64_t)dest % PAGE_LEN);
-    size_t last_page_len  = ((uint64_t)dest + count) % PAGE_LEN;
-
-    uint64_t offs = 0;
-
-    while (offs < count) {
-        uint64_t addr = (uint64_t)dest + offs;
-
-        vm_area_t *vma = vmlookup((void *)addr, mm);
-        if (!vma) {
-            return -EFAULT;
-        }
-        if (!(vma->flags & VMA_USER)) {
-            return -EFAULT;
-        }
-        if (!(vma->flags & VMA_RW) && !override_write_check) {
-            return -EFAULT;
-        }
-
-        physptr_t phys = get_physaddr(addr, mm);
-        if (!phys) {
-            return -EFAULT;
-        }
-        void *dest = phys_to_virt(phys);
-
-        if (offs == 0) {
-            // First page (or we only need 1 page); might not have to write a full page
-            size_t to_copy = (count < first_page_len) ? count : first_page_len;
-            memcpy(dest, (const uint8_t *)src + offs, to_copy);
-            offs += to_copy;
-        } else if (offs + PAGE_LEN > count) {
-            // Last page; might not have to write a full page
-            memcpy(dest, (const uint8_t *)src + offs, last_page_len);
-            offs += last_page_len;
-        } else {
-            // Full page
-            memcpy(dest, (const uint8_t *)src + offs, PAGE_LEN);
-            offs += PAGE_LEN;
-        }
-    }
-
-    return 0;
-}
-
-int copy_to_kernel_buf(void *dest, const void *src, size_t count, mm_t *mm) {
-    size_t first_page_len = PAGE_LEN - ((uint64_t)src % PAGE_LEN);
-    size_t last_page_len  = ((uint64_t)src + count) % PAGE_LEN;
-
-    uint64_t offs = 0;
-
-    while (offs < count) {
-        uint64_t addr = (uint64_t)src + offs;
-
-        vm_area_t *vma = vmlookup((void *)addr, mm);
-        if (!vma) {
-            return -EFAULT;
-        }
-        if (!(vma->flags & VMA_USER)) {
-            return -EFAULT;
-        }
-
-        physptr_t phys = get_physaddr(addr, mm);
-        if (!phys) {
-            return -EFAULT;
-        }
-        void *src = phys_to_virt(phys);
-
-        if (offs == 0) {
-            // First page (or we only need 1 page); might not have to read a full page
-            size_t to_copy = (count < first_page_len) ? count : first_page_len;
-            memcpy((uint8_t *)dest + offs, src, to_copy);
-            offs += to_copy;
-        } else if (offs + PAGE_LEN > count) {
-            // Last page; might not have to read a full page
-            memcpy((uint8_t *)dest + offs, src, last_page_len);
-            offs += last_page_len;
-        } else {
-            // Full page
-            memcpy((uint8_t *)dest + offs, src, PAGE_LEN);
-            offs += PAGE_LEN;
-        }
-    }
-
-    return 0;
-}
 
 static ssize_t strnlen_user(mm_t *mm, uint64_t user_ptr, size_t max_len) {
     size_t len = 0;

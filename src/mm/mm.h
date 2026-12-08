@@ -105,9 +105,10 @@ vm_area_t *vmlookup(void *virt, mm_t *mm);
 int vmmap(physptr_t phys_start, void *virt_start, size_t len, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm);
 int vmalloc(void *virt_hint, size_t size, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm);
 void vmfree(vm_area_t *vma, mm_t *mm);
-// Only for use while destroying an mm
+// Releases a VMA's frames and the VMA itself, without updating any page tables.
 void vm_destroy_area(vm_area_t *vma);
 
+// This DOES insert it into the tree
 int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out);
 
 void flush_tlb_range(ptr_t start, ptr_t end, mm_t *mm);
@@ -118,3 +119,8 @@ mm_t *mm_clone(mm_t *mm);
 // These return the old val
 int mm_ref(mm_t *mm);
 int mm_unref(mm_t *mm);
+
+int vm_page_fault_handler(mm_t *mm, ptr_t faulting_addr);
+
+int copy_to_user_buf(void *dest, const void *src, size_t count, bool override_write_check, mm_t *mm);
+int copy_to_kernel_buf(void *dest, const void *src, size_t count, mm_t *mm);

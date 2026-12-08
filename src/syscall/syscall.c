@@ -5,9 +5,9 @@
 #include "arch/x86_64/gdt/gdt.h"
 #include "devices/input/keyboard/keyboard.h"
 #include "kernel.h"
+#include "lib/kmalloc.h"
 #include "lib/stdio.h"
 #include "lib/string.h"
-#include "lib/kmalloc.h"
 #include "mm/mm.h"
 #include "plenjos/dev/fb.h"
 #include "plenjos/errno.h"
@@ -46,7 +46,7 @@ void syscall(registers_t *regs, task_t *task) {
         // Map the framebuffer into the currently loaded page table
         // TODO: check if framebuffer is in use
         int res = vmmap(virt_to_phys(fb), (void *)0x4000000000, (uint64_t)fb_scanline * (uint64_t)fb_height,
-                        VMA_USER | VMA_RW, NULL, mm);
+                        VMA_USER | VMA_RW | VMA_TYPE_NON_ANON, NULL, mm);
         if (res) {
             printf("syscall_get_fb: vmmap failed (res %d)\n", res);
             regs->rax = (uint64_t)res;
@@ -68,17 +68,19 @@ void syscall(registers_t *regs, task_t *task) {
         }
 
         if (valid) {
-            fb_info_t *out = phys_to_virt(get_physaddr(arg1, mm));
+            fb_info_t out = { 0 };
 
-            memset(out, 0, sizeof(fb_info_t));
+            memset(&out, 0, sizeof(fb_info_t));
 
-            out->fb_bytes_per_pixel = fb_bytes_per_pixel;
-            out->fb_ptr             = (char *)0x4000000000;
-            out->fb_scanline        = fb_scanline;
-            out->fb_width           = fb_width;
-            out->fb_height          = fb_height;
+            out.fb_bytes_per_pixel = fb_bytes_per_pixel;
+            out.fb_ptr             = (char *)0x4000000000;
+            out.fb_scanline        = fb_scanline;
+            out.fb_width           = fb_width;
+            out.fb_height          = fb_height;
 
-            regs->rax = arg1;
+            res = copy_to_user_buf((void *)arg1, &out, sizeof(out), false, mm);
+
+            regs->rax = res ? (uint64_t)res : arg1;
         } else {
             regs->rax = 0;
         }

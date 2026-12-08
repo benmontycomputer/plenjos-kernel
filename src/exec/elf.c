@@ -1,11 +1,12 @@
 #include "exec/elf.h"
 
 #include "kernel.h"
+#include "lib/kmalloc.h"
 #include "lib/stdio.h"
 #include "lib/string.h"
-#include "lib/kmalloc.h"
 #include "mm/mm.h"
 #include "plenjos/errno.h"
+#include "syscall/syscall_helpers.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -26,27 +27,7 @@
 
 // Copies count bytes from src into the (already mapped) user range starting at dest in the given address space.
 static int elf_copy(void *dest, void *src, size_t count, mm_t *mm) {
-    uint64_t offs = 0;
-
-    while (offs < count) {
-        uint64_t addr  = (uint64_t)dest + offs;
-        uint64_t paddr = get_physaddr(addr, mm);
-
-        if (!paddr) {
-            return -EFAULT;
-        }
-
-        // Never copy past the end of the page that paddr is in
-        size_t chunk = PAGE_LEN - (addr % PAGE_LEN);
-        if (chunk > count - offs) {
-            chunk = count - offs;
-        }
-
-        memcpy(phys_to_virt(paddr), (uint8_t *)src + offs, chunk);
-        offs += chunk;
-    }
-
-    return 0;
+    return copy_to_user_buf(dest, (const void *)src, count, true, mm);
 }
 
 // page-aligned virtual range [lo, hi) with flags giving permissions for all PT_LOAD touching it

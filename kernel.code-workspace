@@ -98,6 +98,11 @@
 			"dirent.h": "c",
 			"stat.h": "c"
 		},
-		"C_Cpp.default.compilerPath": "x86_64-elf-gcc"
+		"C_Cpp.default.compilerPath": "x86_64-elf-gcc",
+		"C_Cpp.files.exclude": {
+			"**/usr/sbase": true,
+			"**/toolchain": true,
+			"**/obj": true
+		}
 	}
 }
