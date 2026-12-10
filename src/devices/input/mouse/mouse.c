@@ -8,12 +8,12 @@
 #include "lib/string.h"
 
 #include <stdint.h>
-static fixed_size_allocator_t _mouse_fsa = FSA_DEFAULT(sizeof(mouse_buffer_state_t));
+static fixed_size_allocator_t _mouse_fsa = FSA_DEFAULT(MOUSE_RING_BUFFER_SIZE);
 
 #define MAX_MICE 16
 
-mutex mice_lock                           = MUTEX_INIT;
-mouse_buffer_state_t *mice[MAX_MICE] = { NULL };
+mutex mice_lock               = MUTEX_INIT;
+ring_buffer_t *mice[MAX_MICE] = { NULL };
 
 static ssize_t mouse_read(vfs_handle_t *handle, void *buf, size_t len);
 
@@ -25,56 +25,17 @@ endpoint_driver_t _mouse_endpoint_driver = {
     .seek  = NULL,
 };
 
-static void advance_tail(mouse_buffer_state_t *mouse_buffer_state) {
-    mouse_buffer_state->tail = (mouse_buffer_state->tail + 1) % MOUSE_BUFFER_SIZE;
-}
-
-static void advance_head(mouse_buffer_state_t *mouse_buffer_state) {
-    mouse_buffer_state->head = (mouse_buffer_state->head + 1) % MOUSE_BUFFER_SIZE;
-}
-
-bool mouse_buffer_empty(mouse_buffer_state_t *mouse_buffer_state) {
-    return (!mouse_buffer_state->full) && (mouse_buffer_state->head == mouse_buffer_state->tail);
-}
-
-bool mouse_buffer_full(mouse_buffer_state_t *mouse_buffer_state) {
-    return mouse_buffer_state->full;
-}
-
-void mouse_buffer_push(mouse_buffer_state_t *mouse_buffer_state, mouse_event_t event) {
-    mouse_buffer_state->buffer[mouse_buffer_state->head] = event;
-
-    if (mouse_buffer_state->full) {
-        advance_tail(mouse_buffer_state);
-    }
-    advance_head(mouse_buffer_state);
-
-    mouse_buffer_state->full = (mouse_buffer_state->head == mouse_buffer_state->tail);
-}
-
-int mouse_buffer_pop(mouse_buffer_state_t *mouse_buffer_state, mouse_event_t *data) {
-    if (mouse_buffer_empty(mouse_buffer_state)) return -1;
-
-    *data = mouse_buffer_state->buffer[mouse_buffer_state->tail];
-
-    advance_tail(mouse_buffer_state);
-
-    mouse_buffer_state->full = false;
-
-    return 0;
-}
-
 static ssize_t mouse_read(vfs_handle_t *handle, void *buf, size_t len) {
     if (len % sizeof(mouse_event_t)) {
         kout(KERNEL_WARN, "mouse_read(): len must be a perfect multiple of sizeof(mouse_event_t)!");
         return -EINVAL;
     }
 
-    endpoint_t *endpoint            = devfs_get_endpoint_from_handle(handle);
-    mouse_buffer_state_t *buf_state = (mouse_buffer_state_t *)endpoint->func_args;
-    size_t res                      = 0;
+    endpoint_t *endpoint     = devfs_get_endpoint_from_handle(handle);
+    ring_buffer_t *buf_state = endpoint->func_args;
+    size_t res               = 0;
     while (res < len) {
-        int pop_res = mouse_buffer_pop(buf_state, (mouse_event_t *)((uint8_t *)buf + res));
+        int pop_res = ring_buffer_pop(buf_state, (uint8_t *)buf + res);
         if (pop_res) {
             break;
         }
@@ -83,8 +44,7 @@ static ssize_t mouse_read(vfs_handle_t *handle, void *buf, size_t len) {
     return res;
 }
 
-
-int mouse_register(mouse_buffer_state_t **out, endpoint_t **endpoint_out) {
+int mouse_register(ring_buffer_t **out, endpoint_t **endpoint_out) {
 #ifdef _KERNEL_EXTRA_CHECKS_FOR_NULL_ARGS
     if (!out) {
         kout(KERNEL_PANIC, "mouse_register(): out must not be NULL!\n");
@@ -94,15 +54,20 @@ int mouse_register(mouse_buffer_state_t **out, endpoint_t **endpoint_out) {
     mutex_lock(&mice_lock);
     for (int i = 0; i < MAX_MICE; i++) {
         if (!mice[i]) {
-            mice[i] = (mouse_buffer_state_t *)fsa_alloc(&_mouse_fsa);
-            *out         = mice[i];
+            mice[i] = fsa_alloc(&_mouse_fsa);
+            if (!mice[i]) {
+                kout(KERNEL_WARN, "OOM: mouse_register(): fsa_alloc() failed!\n");
+                return -ENOMEM;
+            }
+            mice[i]->item_count = MOUSE_BUFFER_SIZE;
+            mice[i]->item_size  = sizeof(mouse_event_t);
+            *out                = mice[i];
 
             char name[NAME_MAX + 1];
             populate_string_hexnum(name, sizeof(name), "mouse", (uint32_t)i);
 
             // TODO: hw dev
-            endpoint_t *endpoint
-                = register_device_endpoint(name, &_mouse_endpoint_driver, (uint64_t)i, NULL, mice[i]);
+            endpoint_t *endpoint = register_device_endpoint(name, &_mouse_endpoint_driver, (uint64_t)i, NULL, mice[i]);
             if (!endpoint) {
                 kout(KERNEL_SEVERE_EXTERNAL_FAULT, "mouse_register(): register_device_endpoint() failed!\n");
                 fsa_free(&_mouse_fsa, mice[i]);

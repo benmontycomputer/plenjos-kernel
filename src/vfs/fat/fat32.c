@@ -973,6 +973,7 @@ static ssize_t fat32_file_transfer_locked(vfs_handle_t *handle, void *buf, size_
     if (handle_data->seek_pos >= file_size) {
         // Prevent underflow on subtraction later
         // TODO: allow for expanding on write
+        // TODO: handle APPEND
         return is_write ? -ENOSPC : 0;
     }
     if (len > file_size - handle_data->seek_pos) {

@@ -66,9 +66,15 @@ typedef bool (*vfs_mount_func_t)(const char *device, fscache_node_t *mount_point
 // reach it This may be needed again if we implement any filesystems where stat can be changed without the knowledge of
 // the fscache_node_t typedef ssize_t (*vfs_stat_func_t)(fscache_node_t *node, struct kstat *out_stat);
 
+typedef unsigned char vfs_handle_flags_t;
+
+#define VFS_NONBLOCK 0x01 // Don't wait for e.g. keypress, etc.
+#define VFS_APPEND   0x02 // Seek to end on write
+
 // The access remains unchanged throughout the lifetime of the handle; it is only checked on file open.
 struct vfs_handle {
     access_t access;
+    vfs_handle_flags_t flags; // Handled by the backing driver
     fscache_node_t *backing_node;
 
     atomic_int ref_cnt;
@@ -126,5 +132,6 @@ off_t vfs_seek(vfs_handle_t *f, off_t offset, vfs_seek_whence_t whence);
  * EX), NOT LIMITED BY mode_if_create. mode_if_create is also masked by the process's umask before being applied.
  */
 // TODO: check process's umask instead of just assuming 022
-int vfs_openat(vfs_handle_t *at, const char *path, syscall_open_flags_t flags, mode_t mode_if_create, uid_t uid, vfs_handle_t **out);
+int vfs_openat(vfs_handle_t *at, const char *path, syscall_open_flags_t flags, mode_t mode_if_create, uid_t uid,
+               vfs_handle_t **out);
 int vfs_mkdirat(vfs_handle_t *at, const char *path, struct kstat stat);

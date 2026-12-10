@@ -68,7 +68,7 @@ static uint8_t get_mods() {
 static void keyboard_irq_routine(registers_t *regs, void *data) {
     uint8_t in = inb(PS2_DATA);
 
-    kbd_buffer_state_t *buf_state = data;
+    ring_buffer_t *buf_state = data;
 
     if (ps2_kbd_state.e1) {
         if (in != PS2_PAUSE_SEQ[ps2_kbd_state.e1_count++]) {
@@ -88,7 +88,7 @@ static void keyboard_irq_routine(registers_t *regs, void *data) {
             event.mods  = get_mods();
 
             if (in_console_mode) {
-                kbd_buffer_push(buf_state, event);
+                ring_buffer_push(buf_state, &event);
             }
 
             // Reset state
@@ -152,7 +152,7 @@ static void keyboard_irq_routine(registers_t *regs, void *data) {
     event.mods = get_mods();
 
     if (in_console_mode) {
-        kbd_buffer_push(buf_state, event);
+        ring_buffer_push(buf_state, &event);
     }
 
 end:
@@ -231,7 +231,7 @@ int init_ps2_keyboard() {
 
     asm volatile("cli");
 
-    kbd_buffer_state_t orig_buf_state = { 0 };
+    ring_buffer_t orig_buf_state = { 0 };
     register_keyboard_irq(&orig_buf_state);
 
     apic_send_eoi();
@@ -367,8 +367,8 @@ int init_ps2_keyboard() {
 
     unregister_keyboard_irq();
 
-    kbd_buffer_state_t *buf_state = NULL;
-    res                           = kbd_register(&buf_state, NULL);
+    ring_buffer_t *buf_state = NULL;
+    res                      = kbd_register(&buf_state, NULL);
 
     if (res) {
         kout(KERNEL_WARN, "Failed to register ps2kbd.\n");

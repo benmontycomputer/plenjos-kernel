@@ -35,7 +35,7 @@ static const enum key_codes usbkbd_boot_specials[]
         KEY_KP_1,    KEY_KP_2,     KEY_KP_3,         KEY_KP_4,        KEY_KP_5,      KEY_KP_6,    KEY_KP_7,
         KEY_KP_8,    KEY_KP_9,     KEY_KP_0,         KEY_KP_PERIOD };
 
-static inline void usbkbd_boot_send_from_packet(kbd_buffer_state_t *buffer_state, uint8_t packet, bool press,
+static inline void usbkbd_boot_send_from_packet(ring_buffer_t *buffer_state, uint8_t packet, bool press,
                                                 uint8_t mods_translated) {
     kbd_event_t event = { 0 };
     event.state       = press ? KEY_PRESSED : KEY_RELEASED;
@@ -56,7 +56,7 @@ static inline void usbkbd_boot_send_from_packet(kbd_buffer_state_t *buffer_state
     }
 
     event.code = res_code;
-    kbd_buffer_push(buffer_state, event);
+    ring_buffer_push(buffer_state, &event);
 }
 
 static void usbkbd_report(void *data, const uint8_t *buf, size_t len, int result);
@@ -81,7 +81,7 @@ static void usbkbd_report(void *data, const uint8_t *buf, size_t len, int result
         return;
     }
 
-    kbd_buffer_state_t *buffer_state = (kbd_buffer_state_t *)iface_driver_data->endpoint->func_args;
+    ring_buffer_t *buffer_state = iface_driver_data->endpoint->func_args;
 
     uint8_t *prev           = iface_driver_data->last_boot_status;
     uint8_t mods            = buf[0];
@@ -116,7 +116,7 @@ static void usbkbd_report(void *data, const uint8_t *buf, size_t len, int result
             event.code        = usbkbd_boot_modcodes[i];
             event.mods        = mods_translated;
 
-            kbd_buffer_push(buffer_state, event);
+            ring_buffer_push(buffer_state, &event);
         }
     }
 
@@ -174,8 +174,8 @@ int usbkbd_driver_init(usb_interface_t *iface) {
     struct usbhid_interface_driver_data *iface_driver_data
         = (struct usbhid_interface_driver_data *)iface->iface_driver_data;
 
-    kbd_buffer_state_t *buffer_state = NULL;
-    res                              = kbd_register(&buffer_state, &iface_driver_data->endpoint);
+    ring_buffer_t *buffer_state = NULL;
+    res                         = kbd_register(&buffer_state, &iface_driver_data->endpoint);
 
     if (res < 0) {
         kout(KERNEL_SEVERE_EXTERNAL_FAULT, "usbkbd_driver_init(): kbd_register() failed (errno %d)\n", res);

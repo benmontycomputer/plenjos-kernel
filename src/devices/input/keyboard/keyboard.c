@@ -10,12 +10,12 @@
 
 #include <stdint.h>
 
-static fixed_size_allocator_t _kbd_fsa = FSA_DEFAULT(sizeof(kbd_buffer_state_t));
+static fixed_size_allocator_t _kbd_fsa = FSA_DEFAULT(KBD_RING_BUFFER_SIZE);
 
 #define MAX_KEYBOARDS 16
 
-mutex keyboards_lock                         = MUTEX_INIT;
-kbd_buffer_state_t *keyboards[MAX_KEYBOARDS] = { NULL };
+mutex keyboards_lock                    = MUTEX_INIT;
+ring_buffer_t *keyboards[MAX_KEYBOARDS] = { NULL };
 
 static ssize_t kbd_read(vfs_handle_t *handle, void *buf, size_t len);
 
@@ -27,56 +27,17 @@ endpoint_driver_t _keyboard_endpoint_driver = {
     .seek  = NULL,
 };
 
-static void advance_tail(kbd_buffer_state_t *kbd_buffer_state) {
-    kbd_buffer_state->tail = (kbd_buffer_state->tail + 1) % KBD_BUFFER_SIZE;
-}
-
-static void advance_head(kbd_buffer_state_t *kbd_buffer_state) {
-    kbd_buffer_state->head = (kbd_buffer_state->head + 1) % KBD_BUFFER_SIZE;
-}
-
-bool kbd_buffer_empty(kbd_buffer_state_t *kbd_buffer_state) {
-    return (!kbd_buffer_state->full) && (kbd_buffer_state->head == kbd_buffer_state->tail);
-}
-
-bool kbd_buffer_full(kbd_buffer_state_t *kbd_buffer_state) {
-    return kbd_buffer_state->full;
-}
-
-void kbd_buffer_push(kbd_buffer_state_t *kbd_buffer_state, kbd_event_t event) {
-    kbd_buffer_state->buffer[kbd_buffer_state->head] = event;
-
-    if (kbd_buffer_state->full) {
-        advance_tail(kbd_buffer_state);
-    }
-    advance_head(kbd_buffer_state);
-
-    kbd_buffer_state->full = (kbd_buffer_state->head == kbd_buffer_state->tail);
-}
-
-int kbd_buffer_pop(kbd_buffer_state_t *kbd_buffer_state, kbd_event_t *data) {
-    if (kbd_buffer_empty(kbd_buffer_state)) return -1;
-
-    *data = kbd_buffer_state->buffer[kbd_buffer_state->tail];
-
-    advance_tail(kbd_buffer_state);
-
-    kbd_buffer_state->full = false;
-
-    return 0;
-}
-
 static ssize_t kbd_read(vfs_handle_t *handle, void *buf, size_t len) {
     if (len % sizeof(kbd_event_t)) {
         kout(KERNEL_WARN, "kbd_read(): len must be a perfect multiple of sizeof(kbd_event_t)!");
         return -EINVAL;
     }
 
-    endpoint_t *endpoint          = devfs_get_endpoint_from_handle(handle);
-    kbd_buffer_state_t *buf_state = (kbd_buffer_state_t *)endpoint->func_args;
-    size_t res                    = 0;
+    endpoint_t *endpoint     = devfs_get_endpoint_from_handle(handle);
+    ring_buffer_t *buf_state = endpoint->func_args;
+    size_t res               = 0;
     while (res < len) {
-        int pop_res = kbd_buffer_pop(buf_state, (kbd_event_t *)((uint8_t *)buf + res));
+        int pop_res = ring_buffer_pop(buf_state, (uint8_t *)buf + res);
         if (pop_res) {
             break;
         }
@@ -103,7 +64,7 @@ static int kbd_console_in(void *func_args) {
     kbd_event_t event = { 0 };
     int res;
 run:
-    res = kbd_buffer_pop(tty->in_data, &event);
+    res = ring_buffer_pop(tty->in_data, &event);
 
     if (!res) {
         if (event.state != KEY_PRESSED) {
@@ -136,7 +97,7 @@ run:
     return res;
 }
 
-int kbd_register(kbd_buffer_state_t **out, endpoint_t **endpoint_out) {
+int kbd_register(ring_buffer_t **out, endpoint_t **endpoint_out) {
 #ifdef _KERNEL_EXTRA_CHECKS_FOR_NULL_ARGS
     if (!out) {
         kout(KERNEL_PANIC, "kbd_register(): out must not be NULL!\n");
@@ -146,8 +107,14 @@ int kbd_register(kbd_buffer_state_t **out, endpoint_t **endpoint_out) {
     mutex_lock(&keyboards_lock);
     for (int i = 0; i < MAX_KEYBOARDS; i++) {
         if (!keyboards[i]) {
-            keyboards[i] = (kbd_buffer_state_t *)fsa_alloc(&_kbd_fsa);
-            *out         = keyboards[i];
+            keyboards[i] = fsa_alloc(&_kbd_fsa);
+            if (!keyboards[i]) {
+                kout(KERNEL_WARN, "OOM: kbd_register(): fsa_alloc() failed!\n");
+                return -ENOMEM;
+            }
+            keyboards[i]->item_count = KBD_BUFFER_SIZE;
+            keyboards[i]->item_size  = sizeof(kbd_event_t);
+            *out                     = keyboards[i];
 
             char name[NAME_MAX + 1];
             populate_string_hexnum(name, sizeof(name), "kbd", (uint32_t)i);
