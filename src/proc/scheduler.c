@@ -25,15 +25,9 @@
 
 task_t *current[MAX_CORES];
 
-static task_t ktask = { .cwd = "/" };
+static task_t ktask = { 0 };
 
 #define WORKERS 16
-
-struct work {
-    work_func_t func;
-    void *data;
-    struct work *next;
-};
 
 static fixed_size_allocator_t _work_fsa = FSA_DEFAULT(sizeof(struct work));
 static wait_queue_t work_wq             = WQ_INIT;
@@ -41,6 +35,7 @@ static struct work *work_queue          = NULL; // Protected by work_wq lock
 static task_t *worker_threads[WORKERS];
 static task_handles_t worker_handles = { 0 };
 static task_shm_t worker_shm         = { 0 };
+static task_fs_t worker_fs           = { 0 };
 
 static task_t *rq = NULL;
 
@@ -153,10 +148,11 @@ static void worker_thread() {
                 work_queue = work_queue->next;
             } while (0));
 
+        bool embedded = w->embedded;
         w->func(w->data);
 
         bool _i = irq_save();
-        fsa_free(&_work_fsa, w);
+        if (!embedded) fsa_free(&_work_fsa, w);
         irq_restore(_i);
     }
 }
@@ -186,6 +182,21 @@ int request_work(work_func_t func, void *arg) {
     return 0;
 }
 
+void request_work_static(struct work *w, work_func_t func, void *arg) {
+    w->func = func;
+    w->data = arg;
+    w->next = NULL;
+
+    wq_signal(
+        &work_wq,
+        do {
+            struct work **slot = &work_queue;
+            while (*slot) slot = &(*slot)->next;
+            *slot = w;
+        } while (0),
+        false);
+}
+
 // NOTE: caller must still call cpu_scheduler_task() if killing the current task; this function does not IPI the current
 // core as the IPI would be received later on and interrupt something else. If the task is running on another core, this
 // waits for that core to leave it, so don't call this while holding any locks.
@@ -193,6 +204,10 @@ void kill_task(task_t *task) {
     bool _i            = irq_save();
     uint32_t curr_core = get_curr_core();
     uint32_t target    = MAX_CORES; // None
+
+    if (task->tid <= 1) {
+        kout(KERNEL_PANIC, "\n\n[ FATAL ERROR: kill_task called on tid %d! ]\n", (int)task->tid);
+    }
 
     lock_current();
 
@@ -203,19 +218,31 @@ void kill_task(task_t *task) {
     task->state = DEAD;
     unlock_rq();
 
-    for (uint32_t i = 0; i < get_n_cores(); i++) {
-        if (current[i] == task && i != curr_core) {
-            target = i;
-            atomic_store_explicit(&kill_pending[i], true, __ATOMIC_RELEASE);
-            send_ipi((uint8_t)cpu_cores[i].lapic_id, IPI_KILL_IRQ + 32);
+    uint32_t i;
+    for (i = 0; i < get_n_cores(); i++) {
+        if (current[i] == task) {
+            if (i != curr_core) {
+                target = i;
+                atomic_store_explicit(&kill_pending[i], true, __ATOMIC_RELEASE);
+                send_ipi((uint8_t)cpu_cores[i].lapic_id, IPI_KILL_IRQ + 32);
+            }
             break;
         }
     }
 
     unlock_current();
+
+    if (i == get_n_cores()) {
+        // Didn't find in current
+        task->drain_work.embedded = 1;
+        request_work_static(&task->drain_work, (work_func_t)task_drain, task);
+    }
     irq_restore(_i);
 
-    if (target == MAX_CORES) return;
+    if (target == MAX_CORES) {
+        // Either not in current or running on current core
+        return;
+    }
 
     uint64_t spins = 0;
     while (atomic_load_explicit(&kill_pending[target], __ATOMIC_ACQUIRE)) {
@@ -230,17 +257,16 @@ void kill_task(task_t *task) {
 // NOTE: this just forces a schedule call; it does NOT update thread state
 // It only does anything if kill_task() flagged this core; otherwise it keeps running
 void ipi_kill_routine(registers_t *regs, void *data) {
-    // TODO: is this all corrent?
+    // TODO: is this all correct?
+    apic_send_eoi();
     uint32_t curr_core = get_curr_core();
 
     if (!cpu_cores[curr_core].online) {
-        apic_send_eoi();
         asm volatile("cli");
         hcf();
     }
 
     if (!atomic_load_explicit(&kill_pending[curr_core], __ATOMIC_ACQUIRE)) {
-        // irq_handler() sends the EOI when we return
         return;
     }
 
@@ -250,9 +276,6 @@ void ipi_kill_routine(registers_t *regs, void *data) {
     }
 
     kout(KERNEL_INFO, "Received kill IPI on core %d, switching to another thread...\n", curr_core);
-
-    // At this point, we won't ever return, so this must be sent.
-    apic_send_eoi();
 
     // cpu_scheduler_task_c() resets this core's GS base and acknowledges the kill.
     cpu_scheduler_task();
@@ -368,7 +391,8 @@ void start_scheduler() {
     cpu_cores[0].online = true;
 
     for (int i = 0; i < WORKERS; i++) {
-        task_t *task = create_task("kernel_worker", &ktask, kernel_mm, &worker_handles, &worker_shm);
+        thread_group_t *group = thread_group_new(NULL, true);
+        task_t *task          = create_task("kernel_task", kernel_mm, &worker_handles, &worker_shm, &worker_fs, group, true);
         if (!task) {
             panic("start_scheduler(): couldn't create worker!\n");
         }
@@ -414,9 +438,14 @@ void cpu_scheduler_task_c(uint32_t curr_core) {
     // Clear the core's current process and tell kill_task() that this core has left the old thread. Doing both under
     // the lock means kill_task() can't flag this core for the old thread afterwards and hit whatever runs next.
     lock_current();
+    task_t *old = current[curr_core];
     current[curr_core] = NULL;
     atomic_store_explicit(&kill_pending[curr_core], false, __ATOMIC_RELEASE);
     unlock_current();
+    if (old && old->state == DEAD) {
+        old->drain_work.embedded = 1;
+        request_work_static(&old->drain_work, (work_func_t)task_drain, old);
+    }
 
     if (!cpu_cores[curr_core].online) {
         hcf();

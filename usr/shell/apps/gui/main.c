@@ -180,7 +180,7 @@ static void spawn_client(const char *path, int surface_id) {
 
         execv(path, argv);
         printf("gui: couldn't start %s\n", path);
-        syscall_exit(); // libc declares _exit() but doesn't define it
+        _exit(1);
     } else if (pid < 0) {
         printf("gui: couldn't fork to start %s\n", path);
     }

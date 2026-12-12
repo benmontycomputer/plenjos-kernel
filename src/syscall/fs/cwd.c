@@ -24,9 +24,9 @@ int syscall_routine_chdir(const char *restrict path, task_t *task) {
         return res;
     }
 
-    memset(task->cwd, 0, PATH_MAX);
-    strncpy(task->cwd, path_abs, PATH_MAX);
-    task->cwd[PATH_MAX - 1] = '\0';
+    memset(task->fs->cwd, 0, PATH_MAX);
+    strncpy(task->fs->cwd, path_abs, PATH_MAX);
+    task->fs->cwd[PATH_MAX - 1] = '\0';
     kfree_heap(path_abs);
     return 0;
 }
@@ -40,13 +40,13 @@ ssize_t syscall_routine_getcwd(uint64_t out_buf_ptr, ssize_t size, task_t *task,
 
     // It's impossible for strlen to return a value >= SSIZE_MAX, because any string that long would not fit in virtual
     // memory (all 64 bits would need to be addressable)
-    ssize_t cwd_len = (ssize_t)strlen(task->cwd);
+    ssize_t cwd_len = (ssize_t)strlen(task->fs->cwd);
 
     if (cwd_len + 1 > size) {
         return -ERANGE;
     }
 
-    res = (ssize_t)copy_to_user_buf((void *)out_buf_ptr, task->cwd, cwd_len + 1, false, mm);
+    res = (ssize_t)copy_to_user_buf((void *)out_buf_ptr, task->fs->cwd, cwd_len + 1, false, mm);
     if (res < 0) {
         return res;
     }

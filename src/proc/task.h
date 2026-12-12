@@ -25,7 +25,7 @@ typedef enum {
 } task_state_t;
 
 // TODO: cloexec
-typedef struct task_handles {
+typedef struct {
     rwsem_t lock;
 
     // Make sure this is always less than SSIZE_MAX!
@@ -42,22 +42,44 @@ typedef struct {
     struct shm *head;
 } task_shm_t;
 
+typedef struct {
+    rwsem_t lock;
+    atomic_int ref_cnt;
+    char *cwd; // Page aligned and page sized
+    // root (chroot), umask, etc. will also go here
+} task_fs_t;
+
+typedef struct thread_group thread_group_t;
+
+struct thread_group {
+    rbnode_t rbnode;
+    pid_t tgid;
+    thread_group_t *parent;
+    thread_group_t *children;
+    thread_group_t *prev;
+    thread_group_t *next;
+    task_t *threads; // Doubly linked through prev_thread and next_thread
+    int live_threads;
+    int exit_status;
+    bool group_exiting;
+    bool being_reaped;
+    wait_queue_t child_wq; // Waiting on any child to exit
+};
+
 // These are page-aligned; remember to use phys_mem_unref_frame on both the process and its cwd when destroying a
 // process. kfree_heap() will NOT work and could break things!
 typedef struct task task_t;
 
 // NOTE: unless a task is running (in which case it can't be restored), it will ALWAYS restore into kernel mode.
 struct task {
-    rbnode_t rbnode;
-
-    pid_t tid;  // returned by gettid()
-    pid_t tgid; // returned by getpid()
+    pid_t tid; // returned by gettid()
     char name[TASK_NAME_LEN];
 
-    task_t *parent; // the task responsible for creating and waiting on this task
-    task_t *children; // locked by global tasklist lock
-    task_t *sibling;
-    task_t *group_leader; // points to this task if this task is group leader
+    bool exiting;
+
+    thread_group_t *group;
+    task_t *prev_thread; // Within group
+    task_t *next_thread; // Within group
 
     task_t *q_next; // for rq, wq, etc.
 
@@ -77,12 +99,11 @@ struct task {
 
     task_handles_t *handles;
     task_shm_t *shm;
+    task_fs_t *fs;
 
     uid_t uid;
-    char *cwd; // Page-aligned; 4096 bytes
 
-    wait_queue_t exit_wq;
-    uint32_t status;
+    struct work drain_work;
 
     // TODO: should cwd be a file descriptor instead?
     // TODO: implement groups
@@ -106,11 +127,18 @@ struct task {
     } thread_state;
 };
 
-task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *handles, task_shm_t *shm);
-void task_exit(task_t *task);
-void task_exit_group(task_t *task);
+task_t *create_task(const char *name, mm_t *mm, task_handles_t *handles, task_shm_t *shm, task_fs_t *fs,
+                    thread_group_t *group, bool leader);
 
-int waittid(task_t *task, pid_t tid);
+// For status, status = (status & 0xFF) << 8
+// For signal, status = signal
+void task_exit(task_t *task, int status);
+void task_exit_group(task_t *task, int status);
+void task_drain(task_t *task);
+
+int waitpid(task_t *task, pid_t pid);
+
+thread_group_t *thread_group_new(thread_group_t *parent, bool is_kthread);
 
 /* task_handles.c */
 task_handles_t *task_handles_new();
@@ -130,6 +158,12 @@ void task_shm_remove(task_shm_t *task_shm, struct shm *shm);
 // Unlike e.g. task_handles, the task_shm should NEVER be cloned, as it just represents ownership of shms, and the shms
 // themselves exist independently of this context. task_shm doesn't even represent shms opened by task; ONLY ones owned
 // by task (and any tasks sharing the task_shm struct)
+
+/* task_fs.c */
+task_fs_t *task_fs_new();
+int task_fs_ref(task_fs_t *task_fs);
+int task_fs_unref(task_fs_t *task_fs);
+task_fs_t *task_fs_clone(task_fs_t *old);
 
 /**
  * Should only be called from syscalls of task. regs is required, and regs->rax is updated.

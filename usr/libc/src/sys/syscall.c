@@ -103,16 +103,16 @@ pid_t syscall_fork() {
     return (pid_t)syscall(SYSCALL_FORK, 0, 0, 0, 0, 0, 0);
 }
 
-int syscall_waittid(pid_t tid) {
-    return (int)syscall(SYSCALL_WAITTID, (uint64_t)tid, 0, 0, 0, 0, 0);
+int syscall_waitpid(pid_t pid) {
+    return (int)syscall(SYSCALL_WAITPID, (uint64_t)pid, 0, 0, 0, 0, 0);
 }
 
-_Noreturn void syscall_exit() {
-    syscall(SYSCALL_EXIT, 0, 0, 0, 0, 0, 0);
+_Noreturn void syscall_exit(int status) {
+    syscall(SYSCALL_EXIT, (uint64_t)status, 0, 0, 0, 0, 0);
 }
 
-_Noreturn void syscall_exit_group() {
-    syscall(SYSCALL_EXIT_GROUP, 0, 0, 0, 0, 0, 0);
+_Noreturn void syscall_exit_group(int status) {
+    syscall(SYSCALL_EXIT_GROUP, (uint64_t)status, 0, 0, 0, 0, 0);
 }
 
 int syscall_shm_alloc(size_t size, syscall_shm_flags_t flags) {

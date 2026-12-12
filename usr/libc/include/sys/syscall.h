@@ -47,10 +47,10 @@ int syscall_mount(const char *dev, const char *target);
 pid_t syscall_fork();
 int syscall_exec(const char *path, char *const argv[], char *const envp[], size_t argc, size_t envc);
 
-int syscall_waittid(pid_t tid);
+int syscall_waitpid(pid_t pid);
 
-_Noreturn void syscall_exit(void);
-_Noreturn void syscall_exit_group(void);
+_Noreturn void syscall_exit(int status);
+_Noreturn void syscall_exit_group(int status);
 
 int syscall_shm_alloc(size_t size, syscall_shm_flags_t flags);
 void *syscall_shm_map(int id, void *hint, syscall_memmap_flags_t flags);

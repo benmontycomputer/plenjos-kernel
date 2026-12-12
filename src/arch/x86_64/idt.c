@@ -6,6 +6,7 @@
 #include "kernel.h"
 #include "lib/stdio.h"
 #include "mm/mm.h"
+#include "plenjos/signal.h"
 #include "proc/scheduler.h"
 
 #include <stdarg.h>
@@ -97,7 +98,7 @@ static int page_fault_handler(registers_t *regs, bool is_user) {
     kout_panic(msg_level, "\nCORE %d", curr_core);
 
     if (is_user && task) {
-        kout_panic(msg_level, ", TID %d, TGID %d", (int)task->tid, (int)task->tgid);
+        kout_panic(msg_level, ", TID %d, TGID %d", (int)task->tid, (int)task->group->tgid);
     }
 
     kout_panic(msg_level, ", CS %x", regs->iret_cs);
@@ -186,12 +187,16 @@ void exception_handler(registers_t *regs) {
 
     uint32_t curr_core = get_curr_core();
 
+    // TODO: proper signalling
+    int signal = SIGSEGV;
+
     // Skip the prints if this is a page fault, as the handler will try to recover before printing if it fails
     if (regs->int_no != 14) {
         kout_panic(msg_level, "\nCORE %d", curr_core);
 
         if (is_user && current[curr_core]) {
-            kout_panic(msg_level, ", TID %d, TGID %d", (int)current[curr_core]->tid, (int)current[curr_core]->tgid);
+            kout_panic(msg_level, ", TID %d, TGID %d", (int)current[curr_core]->tid,
+                       (int)current[curr_core]->group->tgid);
         }
 
         kout_panic(msg_level, ", CS %x", regs->iret_cs);
@@ -246,10 +251,10 @@ void exception_handler(registers_t *regs) {
     } else {
         task_t *task = current[get_curr_core()];
         if (task) {
-            kout_panic(msg_level, "Faulting task: TID %p, TGID %p\n", task->tid, task->tgid);
+            kout_panic(msg_level, "Faulting task: TID %p, TGID %p\n", task->tid, task->group->tgid);
             kout_panic(msg_level, "Killing offending task...\n");
 
-            task_exit(task);
+            task_exit_group(task, signal);
 
             cpu_scheduler_task();
         }

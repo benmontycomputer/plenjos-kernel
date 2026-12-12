@@ -143,6 +143,15 @@ struct gsbase {
 } __attribute__((packed));
 typedef struct gsbase gsbase_t;
 
+typedef void (*work_func_t)(void *);
+
+struct work {
+    work_func_t func;
+    void *data;
+    struct work *next;
+    bool embedded;
+};
+
 typedef uint64_t (*hash64_func_t)(const void *data);
 typedef const char *(*key_func_t)(const void *data);
 typedef int (*compare_func_t)(void *a, void *b, const void *data);

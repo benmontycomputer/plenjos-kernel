@@ -175,19 +175,16 @@ void syscall(registers_t *regs, task_t *task) {
         }
         break;
     }
-    case SYSCALL_WAITTID: {
-        pid_t tid = (pid_t)ARG1(regs);
-
-        regs->rax = (int)waittid(task, tid);
-
+    case SYSCALL_WAITPID: {
+        regs->rax = waitpid(task, (pid_t)ARG1(regs));
         break;
     }
     case SYSCALL_EXIT: {
-        task_exit(task);
+        task_exit(task, (ARG1(regs) & 0xFF) << 8);
         cpu_scheduler_task();
     }
     case SYSCALL_EXIT_GROUP: {
-        task_exit_group(task);
+        task_exit_group(task, (ARG1(regs) & 0xFF) << 8);
         cpu_scheduler_task();
     }
     case SYSCALL_SHM_ALLOC: {

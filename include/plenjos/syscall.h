@@ -154,10 +154,13 @@ typedef enum {
     // argv/envp are arrays of argc/envc strings (at most 256 each). On success it does not return, because the
     // task's image is replaced. Returns -errno on failure.
     SYSCALL_EXEC,
-    // int waittid(pid_t tid)
-    // Waits for the exit of the specified child, reaps it, and returns its result code. -ECHILD if `tid` is not a
+    // int waitpid(pid_t pid)
+    // Waits for the exit of the specified child, reaps it, and returns its result code. -ECHILD if `pid` is not a
     // child of the caller.
-    SYSCALL_WAITTID,
+    SYSCALL_WAITPID,
+
+    // int create_pty(int *master_fd, int *slave_fd, const struct winsize *ws)
+    SYSCALL_CREATE_PTY,
 } syscalls_call;
 
 typedef uint32_t syscall_open_flags_t;

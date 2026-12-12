@@ -229,9 +229,11 @@ void kmain(void) {
     task_handles_t *init_handles = task_handles_new();
     mm_t *init_mm                = mm_new();
     task_shm_t *init_shm         = task_shm_new();
+    task_fs_t *init_fs           = task_fs_new();
+    thread_group_t *init_group   = thread_group_new(NULL, false);
 
     // Do this before start_scheduler() so init gets tid 1
-    init_task = create_task("init", NULL, init_mm, init_handles, init_shm);
+    init_task = create_task("init", init_mm, init_handles, init_shm, init_fs, init_group, true);
 
     start_scheduler();
 

@@ -31,22 +31,23 @@ extern char __kernel_end[];
 
 #define DEFAULT_FLAGS 0x202 // Enable interrupts
 
-volatile pid_t next_tid = 1;
+static volatile pid_t next_tid = 1;
 
-static fixed_size_allocator_t _task_fsa = FSA_DEFAULT(sizeof(task_t));
+static fixed_size_allocator_t _task_fsa  = FSA_DEFAULT(sizeof(task_t));
+static fixed_size_allocator_t _group_fsa = FSA_DEFAULT(sizeof(thread_group_t));
 
-static int tid_cmp(const rbnode_t *a, const rbnode_t *b) {
-    task_t *ta = (task_t *)a;
-    task_t *tb = (task_t *)b;
+static int tgid_cmp(const rbnode_t *a, const rbnode_t *b) {
+    thread_group_t *ga = (thread_group_t *)a;
+    thread_group_t *gb = (thread_group_t *)b;
 
-    return (ta->tid > tb->tid) - (ta->tid < tb->tid);
+    return (ga->tgid > gb->tgid) - (ga->tgid < gb->tgid);
 }
 
-static rbtree_t tid_tree = { 0 };
+static rbtree_t tgid_tree = { 0 };
 
 // TODO: convert this to rwlock
-mutex tasklist_locked = MUTEX_INIT;
-bool tasklist_int     = false;
+static mutex tasklist_locked = MUTEX_INIT;
+static bool tasklist_int     = false;
 
 // Lock and unlock tasklist DO handle saving/restoring IRQs
 static void lock_tasklist() {
@@ -60,21 +61,42 @@ static void unlock_tasklist() {
     irq_restore(tasklist_int);
 }
 
-task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *handles, task_shm_t *shm) {
-    if (!mm || !handles || !shm) {
-        kout(KERNEL_PANIC, "create_task(): mm (%p) or handles (%p) or shm (%p) was NULL!\n", mm, handles, shm);
+thread_group_t *thread_group_new(thread_group_t *parent, bool is_kthread) {
+    if (!tgid_tree.cmp) {
+        rbtree_init(&tgid_tree, tgid_cmp);
     }
 
-    if (!tid_tree.cmp) {
-        rbtree_init(&tid_tree, tid_cmp);
+    thread_group_t *group = fsa_alloc(&_group_fsa);
+    if (!group) {
+        kout(KERNEL_WARN, "OOM: thread_group_new(): fsa_alloc() failed!\n");
+        return NULL;
+    }
+    group->tgid     = __atomic_fetch_add(&next_tid, 1, __ATOMIC_SEQ_CST);
+    group->child_wq = (wait_queue_t)WQ_INIT;
+
+    if (!is_kthread && !parent && group->tgid != 1) {
+        panic("thread_group_new(): parent is NULL, this isn't a kthread, but the group doesn't have tgid 1!\n");
     }
 
-    if (!parent) {
-        if (next_tid != 1) {
-            printf("Error: trying to create a new task (name %s), but tid 1 is taken and no parent was provided!\n",
-                   name);
-            return NULL;
-        }
+    lock_tasklist();
+    group->parent = parent;
+    if (parent) {
+        if (parent->children) parent->children->prev = group;
+        group->next      = parent->children;
+        parent->children = group;
+    }
+
+    rbtree_insert(&tgid_tree, &group->rbnode);
+    unlock_tasklist();
+
+    return group;
+}
+
+task_t *create_task(const char *name, mm_t *mm, task_handles_t *handles, task_shm_t *shm, task_fs_t *fs,
+                    thread_group_t *group, bool leader) {
+    if (!mm || !handles || !shm || !fs || !group) {
+        kout(KERNEL_PANIC, "create_task(): mm (%p) or handles (%p) or shm (%p) or fs (%p) or group (%p) was NULL!\n",
+             mm, handles, shm, fs, group);
     }
 
     task_t *task = (task_t *)fsa_alloc(&_task_fsa);
@@ -83,16 +105,6 @@ task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *
         return NULL;
     }
 
-    uint64_t cwd_frame = find_next_free_frame();
-    if (!cwd_frame) {
-        kout(KERNEL_WARN, "Error allocating memory for task cwd (OOM?).\n");
-        fsa_free(&_task_fsa, task);
-        return NULL;
-    }
-    char *cwd = phys_to_virt(cwd_frame);
-    memset(cwd, 0, PAGE_LEN);
-    task->cwd = cwd;
-
     if (name) {
         strncpy(task->name, name, TASK_NAME_LEN);
         task->name[TASK_NAME_LEN - 1] = '\0';
@@ -100,24 +112,11 @@ task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *
         task->name[0] = 0;
     }
 
-    task->children = NULL;
-    task->sibling  = NULL;
-    task->parent   = parent;
+    task->uid = 0;
 
-    if (parent) {
-        task->uid = parent->uid;
-        strncpy(task->cwd, parent->cwd, PATH_MAX);
-        task->cwd[PATH_MAX - 1] = '\0';
-    } else {
-        task->uid = 0;
-        strncpy(task->cwd, "/", PATH_MAX);
-        task->cwd[PATH_MAX - 1] = '\0';
-    }
+    task->state = BLOCKED;
 
-    task->state   = BLOCKED;
-    task->exit_wq = (wait_queue_t)WQ_INIT;
-
-    task->tid = __atomic_fetch_add(&next_tid, 1, __ATOMIC_SEQ_CST);
+    task->tid = leader ? group->tgid : __atomic_fetch_add(&next_tid, 1, __ATOMIC_SEQ_CST);
 
     task->kstack_top = (void *)alloc_kstack();
 
@@ -125,136 +124,140 @@ task_t *create_task(const char *name, task_t *parent, mm_t *mm, task_handles_t *
     task->mm_to_use = mm;
     task->handles   = handles;
     task->shm       = shm;
+    task->fs        = fs;
+    task->group     = group;
 
     lock_tasklist();
-    if (parent) {
-        // Insert this task into the list
-        if (parent->children) {
-            task->sibling = parent->children;
-        }
-
-        parent->children = task;
+    if (group->group_exiting) {
+        unlock_tasklist();
+        fsa_free(&_task_fsa, task);
+        return NULL;
     }
-
-    rbtree_insert(&tid_tree, &task->rbnode);
+    task->next_thread = group->threads;
+    if (group->threads) group->threads->prev_thread = task;
+    group->threads = task;
+    group->live_threads++;
     unlock_tasklist();
 
     return task;
 }
 
-static void reparent_children_nolock(task_t *task) {
-    while (task->children) {
-        task_t *child  = task->children;
-        task->children = child->sibling;
+static void reparent_children_nolock(thread_group_t *group) {
+    thread_group_t *init_grp = init_task->group;
 
-        child->parent       = init_task;
-        child->sibling      = init_task->children;
-        init_task->children = child;
+    bool wake_zombie_reaper = false;
+    while (group->children) {
+        thread_group_t *child = group->children;
+        group->children       = child->next;
+        if (group->children) group->children->prev = NULL;
+
+        child->parent = init_grp;
+        child->next   = init_grp->children;
+        if (init_grp->children) init_grp->children->prev = child;
+        init_grp->children = child;
+
+        if (child->live_threads == 0) wake_zombie_reaper = true;
     }
+    if (wake_zombie_reaper) wq_signal(&init_grp->child_wq, , true);
 }
 
-// Moves all of a task's children, regardless of status, to init
-static void reparent_children(task_t *task) {
-    lock_tasklist();
-    reparent_children_nolock(task);
-    unlock_tasklist();
-}
-
-static void _task_exit(task_t *task, bool skip_tasklist_lock) {
-    if (!task) return;
-
-    kout(KERNEL_INFO, "killing tid %d (name %s)\n", task->tid, task->name);
-
-    if (task->tid <= 1) {
-        kout(KERNEL_PANIC, "\n\n[ FATAL ERROR: task_exit called on tid %d! ]\n", (int)task->tid);
-    }
-
-    skip_tasklist_lock ? reparent_children_nolock(task) : reparent_children(task);
-
-    // This core's current[] entry can't change under us
-    bool is_self = task == current[get_curr_core()];
-
-    // Stop the task if it is on another core
-    if (!is_self) kill_task(task);
-
-    phys_mem_unref_frame(phys_to_frame(virt_to_phys(task->cwd)));
-
-    // Any core/task that still has this mm loaded holds its own reference
+void task_drain(task_t *task) {
     mm_t *mm = task->mm;
     task->mm = NULL;
     if (mm) mm_unref(mm);
 
     task_handles_unref(task->handles);
-
     task_shm_unref(task->shm);
+    task_fs_unref(task->fs);
 
-    // If the task was on this core, kill it at the very end
-    if (is_self) kill_task(task);
+    free_kstack((uint64_t)task->kstack_top);
 
-    wq_signal(&task->exit_wq, task->status |= TASK_STATUS_EXITED, true);
-}
-
-void task_exit(task_t *task) {
-    _task_exit(task, false);
-}
-
-// TODO: IMPORTANT: POSIX: exit the task group and not task's children
-static void task_exit_group_nolock(task_t *task) {
-    task_t *child = task->children;
-    while (child) {
-        task_exit_group_nolock(child); // Will remove itself from the list
-        child = child->sibling;
-    }
-
-    _task_exit(task, true);
-}
-
-// TODO: IMPORTANT: POSIX: exit the task group and not task's children
-void task_exit_group(task_t *task) {
     lock_tasklist();
-    task_exit_group_nolock(task);
-    unlock_tasklist();
-}
 
-static void task_reap_finish(task_t *task) {
-    lock_tasklist();
-    task_t **link = task->parent ? &task->parent->children : NULL;
+    thread_group_t *parent = task->group->parent;
 
-    while (*link && *link != task) {
-        link = &((*link)->sibling);
-    }
+    if (task->next_thread) task->next_thread->prev_thread = task->prev_thread;
+    if (task->prev_thread) task->prev_thread->next_thread = task->next_thread;
+    if (task == task->group->threads) task->group->threads = task->next_thread;
 
-    if (!*link) {
-        kout(KERNEL_PANIC, "ERROR: when destroying task %d (%s), we couldn't find it in it's parent's tasks!\n",
-             (int)task->tid, task->name);
-    } else {
-        *link = task->sibling;
-    }
-
-    rbtree_remove(&tid_tree, &task->rbnode);
+    bool last = (--task->group->live_threads == 0);
+    if (last) reparent_children_nolock(task->group); // before the parent can reap
     unlock_tasklist();
 
     fsa_free(&_task_fsa, task);
+    if (last) wq_signal(&parent->child_wq, , true);
 }
 
-int waittid(task_t *task, pid_t tid) {
+// Call under tasklist lock
+static bool task_claim_exit(task_t *t) {
+    if (t->exiting) return false;
+    t->exiting = true;
+    return true;
+}
+
+void task_exit(task_t *task, int status) {
     lock_tasklist();
+    bool mine = task_claim_exit(task);
+    if (task->group->tgid == task->tid && !task->group->group_exiting) task->group->exit_status = status;
+    unlock_tasklist();
+    if (mine) kill_task(task);
+}
 
-    task_t *c = task->children;
+void task_exit_group(task_t *task, int status) {
+    lock_tasklist();
+    if (task->group->group_exiting) {
+        unlock_tasklist();
+        return;
+    }
+    task->group->group_exiting = true;
+    task->group->exit_status   = status;
+    unlock_tasklist();
 
-    while (c) {
-        if (c->tid == tid) {
-            wq_wait_event_update(&c->exit_wq, c->status & TASK_STATUS_EXITED, unlock_tasklist(), );
-            int res = c->status & TASK_STATUS_MASK_RESULT;
-            task_reap_finish(c);
-            return res;
-        }
+    for (;;) {
+        lock_tasklist();
+        task_t *t = task->group->threads;
+        while (t && (t == task || t->exiting)) t = t->next_thread;
+        if (t) task_claim_exit(t);
+        unlock_tasklist();
 
-        c = c->sibling;
+        if (!t) break;
+        kill_task(t);
     }
 
+    lock_tasklist();
+    bool mine = task_claim_exit(task);
     unlock_tasklist();
-    return -ECHILD;
+    if (mine) kill_task(task);
+}
+
+static void group_reap_finish(thread_group_t *group) {
+    lock_tasklist();
+
+    if (group->next) group->next->prev = group->prev;
+    if (group->prev) group->prev->next = group->next;
+    if (group == group->parent->children) group->parent->children = group->next;
+
+    rbtree_remove(&tgid_tree, &group->rbnode);
+    unlock_tasklist();
+
+    fsa_free(&_group_fsa, group);
+}
+
+int waitpid(task_t *task, pid_t pid) {
+    lock_tasklist();
+    thread_group_t *g = task->group->children;
+    while (g && g->tgid != pid) g = g->next;
+
+    if (!g || g->being_reaped) {
+        unlock_tasklist();
+        return -ECHILD;
+    }
+    g->being_reaped = true;
+
+    wq_wait_event_update(&task->group->child_wq, g->live_threads == 0, unlock_tasklist(), );
+    int res = g->exit_status;
+    group_reap_finish(g);
+    return res;
 }
 
 void *linker_elf_buf   = NULL;
@@ -563,21 +566,27 @@ void task_fork(task_t *task, registers_t *regs) {
     mm_t *new_mm                = mm_clone(task->mm);
     task_handles_t *new_handles = task_handles_clone(task->handles);
     task_shm_t *new_shm         = task_shm_new();
+    task_fs_t *new_fs           = task_fs_clone(task->fs);
+    thread_group_t *new_group   = thread_group_new(task->group, false);
 
-    if (!new_mm || !new_handles || !new_shm) {
+    if (!new_mm || !new_handles || !new_shm || !new_fs || !new_group) {
         if (new_mm) mm_unref(new_mm);
         if (new_handles) task_handles_unref(new_handles);
         if (new_shm) task_shm_unref(new_shm);
+        if (new_fs) task_fs_unref(new_fs);
+        if (new_group) group_reap_finish(new_group);
 
         regs->rax = -ENOMEM;
         return;
     }
 
-    task_t *new_task = create_task(task->name, task, new_mm, new_handles, new_shm);
+    task_t *new_task = create_task(task->name, new_mm, new_handles, new_shm, new_fs, new_group, true);
     if (!new_task) {
         mm_unref(new_mm);
         task_handles_unref(new_handles);
         task_shm_unref(new_shm);
+        task_fs_unref(new_fs);
+        group_reap_finish(new_group);
 
         regs->rax = -ENOMEM;
         return;

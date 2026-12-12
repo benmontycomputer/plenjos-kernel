@@ -3,8 +3,6 @@
 #include "cpu/cpu.h"
 #include "proc/task.h"
 
-typedef void (*work_func_t)(void *);
-
 extern task_t *current[MAX_CORES];
 extern task_t *init_task;
 
@@ -34,6 +32,9 @@ extern void cpu_scheduler_task(void);
 void cpu_scheduler_task_c(uint32_t curr_core);
 
 int request_work(work_func_t func, void *arg);
+
+// Cannot fail. Don't forget to set w->embedded first!
+void request_work_static(struct work *w, work_func_t func, void *arg);
 
 void populate_ktask(mm_t *mm);
 void start_scheduler(void);

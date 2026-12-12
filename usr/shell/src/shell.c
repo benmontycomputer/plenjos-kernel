@@ -192,7 +192,7 @@ static bool process_cmd(const char *cmd) {
             else printf("unknown error %d: %s\n", errno, toks[0]);
             free(argv);
         } else {
-            syscall_waittid(fork_res);
+            syscall_waitpid(fork_res);
         }
     }
 

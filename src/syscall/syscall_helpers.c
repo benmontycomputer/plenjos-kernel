@@ -116,7 +116,7 @@ int handle_relative_path(const char *rel, task_t *task, char *out) {
         }
         memcpy(out, rel, rel_len + 1);
     } else {
-        const char *cwd = task->cwd[0] ? task->cwd : "/";
+        const char *cwd = task->fs->cwd[0] ? task->fs->cwd : "/";
         size_t cwd_len  = strlen(cwd);
         bool has_slash  = cwd[cwd_len - 1] == '/';
 
