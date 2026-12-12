@@ -104,6 +104,13 @@ struct task {
     uid_t uid;
 
     struct work drain_work;
+    atomic_bool drain_queued;
+
+    // Set by kill_task(); makes killable waits return -EINTR and blocks going back to user mode
+    atomic_bool dying;
+    bool killable_wait; // Protected by the blocking wq's lock
+    // THIS MUST ONLY BE CHANGED FROM INSIDE THE THREAD
+    int kernel_depth;
 
     // TODO: should cwd be a file descriptor instead?
     // TODO: implement groups

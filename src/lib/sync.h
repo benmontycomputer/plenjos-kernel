@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lock.h"
+#include "plenjos/errno.h"
 
 typedef struct completion completion_t;
 typedef struct wait_queue wait_queue_t;
@@ -39,6 +40,11 @@ void wq_wake_all(wait_queue_t *wq);
 void wq_wake_locked(wait_queue_t *wq, bool all);
 void wq_sleep_locked(wait_queue_t *wq);
 
+// Caller must check current_task_dying() and unwind if woken early
+void wq_sleep_killable_locked(wait_queue_t *wq);
+
+bool current_task_dying(void);
+
 #define wq_wait_event(wq, cond)                                                                               \
     do {                                                                                                      \
         bool _i = irq_save();                                                                                 \
@@ -58,6 +64,28 @@ void wq_sleep_locked(wait_queue_t *wq);
         mutex_unlock(&(wq)->lock);                                                                            \
         irq_restore(_i);                                                                                      \
     } while (0) // To give this its own scope and make it a single statement for e.g. braceless if statements
+
+// Like wq_wait_event_update() but the wait can be cut short by kill_task(). Res = 0 once cond holds or -EINTR if
+// interrupted (post does NOT run on interrupt).
+#define wq_wait_event_update_killable(wq, cond, pre, post, res) \
+    do {                                                        \
+        bool _i = irq_save();                                   \
+        (res)   = 0;                                            \
+        mutex_lock(&(wq)->lock);                                \
+        pre;                                                    \
+        while (!(cond)) {                                       \
+            if (current_task_dying()) {                         \
+                (res) = -EINTR;                                 \
+                break;                                          \
+            }                                                   \
+            wq_sleep_killable_locked((wq));                     \
+        }                                                       \
+        if ((res) == 0) {                                       \
+            post;                                               \
+        }                                                       \
+        mutex_unlock(&(wq)->lock);                              \
+        irq_restore(_i);                                        \
+    } while (0)
 
 #define wq_signal(wq, update, all)                                                                            \
     do {                                                                                                      \

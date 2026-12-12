@@ -254,7 +254,15 @@ int waitpid(task_t *task, pid_t pid) {
     }
     g->being_reaped = true;
 
-    wq_wait_event_update(&task->group->child_wq, g->live_threads == 0, unlock_tasklist(), );
+    int err;
+    wq_wait_event_update_killable(&task->group->child_wq, g->live_threads == 0, unlock_tasklist(), , err);
+    if (err) {
+        lock_tasklist();
+        g->being_reaped = false;
+        unlock_tasklist();
+        return err;
+    }
+
     int res = g->exit_status;
     group_reap_finish(g);
     return res;

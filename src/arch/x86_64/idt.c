@@ -204,7 +204,18 @@ void exception_handler(registers_t *regs) {
     }
 
     if (regs->int_no == 14) {
-        if (!page_fault_handler(regs, is_user)) return;
+        // The handler can sleep so it must be counted as being inside the kernel
+        task_t *faulting = is_user ? current[curr_core] : NULL;
+        if (faulting) faulting->kernel_depth++;
+
+        bool unhandled = page_fault_handler(regs, is_user);
+
+        if (faulting) {
+            faulting->kernel_depth--;
+            if (!unhandled) task_check_dying(faulting);
+        }
+
+        if (!unhandled) return;
         curr_core = get_curr_core(); // Page fault handler may have switched cores
     } else if (regs->int_no == 13) {
         kout_panic(msg_level, "\nGPF ERROR\n");

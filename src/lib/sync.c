@@ -64,6 +64,20 @@ void wq_sleep_locked(wait_queue_t *wq) {
     block(wq, task);
 }
 
+void wq_sleep_killable_locked(wait_queue_t *wq) {
+    task_t *task = current[get_curr_core()];
+    if (!task) panic("wq_sleep_killable_locked() called in non-thread context!\n");
+
+    task->killable_wait = true;
+    wq_sleep_locked(wq);
+    task->killable_wait = false;
+}
+
+bool current_task_dying(void) {
+    task_t *task = current[get_curr_core()];
+    return task && atomic_load_explicit(&task->dying, __ATOMIC_ACQUIRE);
+}
+
 void excl_lock_acquire(excl_lock_t *lock) {
     bool _i = irq_save();
     mutex_lock(&lock->wq.lock);

@@ -33,8 +33,11 @@ void cpu_scheduler_task_c(uint32_t curr_core);
 
 int request_work(work_func_t func, void *arg);
 
-// Cannot fail. Don't forget to set w->embedded first!
+// Cannot fail
 void request_work_static(struct work *w, work_func_t func, void *arg);
+
+// Call before going to user mode; this exits the task if needed
+void task_check_dying(task_t *task);
 
 void populate_ktask(mm_t *mm);
 void start_scheduler(void);

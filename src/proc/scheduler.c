@@ -42,16 +42,10 @@ static task_t *rq = NULL;
 static mutex current_lock = MUTEX_INIT;
 static mutex rq_lock      = MUTEX_INIT;
 
-// Set by kill_task() for a remote core that is still running; cleared once the core leaves it
-static _Atomic bool kill_pending[MAX_CORES];
-
 // Primarily to stop excess cr3 writes
 static mm_t *loaded_mm[MAX_CORES];
 
 static uint64_t volatile scheduler_ticks;
-
-// How long kill_task() waits for a remote core to acknowledge before giving up and warning
-#define KILL_ACK_SPIN_LIMIT 200000000ULL
 
 extern void kcontext_block(uint64_t *saved_rsp, mutex *m);
 
@@ -166,9 +160,10 @@ int request_work(work_func_t func, void *arg) {
         return -ENOMEM;
     }
 
-    w->func = func;
-    w->data = arg;
-    w->next = NULL;
+    w->func     = func;
+    w->data     = arg;
+    w->next     = NULL;
+    w->embedded = false;
 
     wq_signal(
         &work_wq,
@@ -183,9 +178,10 @@ int request_work(work_func_t func, void *arg) {
 }
 
 void request_work_static(struct work *w, work_func_t func, void *arg) {
-    w->func = func;
-    w->data = arg;
-    w->next = NULL;
+    w->func     = func;
+    w->data     = arg;
+    w->next     = NULL;
+    w->embedded = true;
 
     wq_signal(
         &work_wq,
@@ -197,67 +193,95 @@ void request_work_static(struct work *w, work_func_t func, void *arg) {
         false);
 }
 
-// NOTE: caller must still call cpu_scheduler_task() if killing the current task; this function does not IPI the current
-// core as the IPI would be received later on and interrupt something else. If the task is running on another core, this
-// waits for that core to leave it, so don't call this while holding any locks.
-void kill_task(task_t *task) {
-    bool _i            = irq_save();
-    uint32_t curr_core = get_curr_core();
-    uint32_t target    = MAX_CORES; // None
+// Ensures task_drain() is only ever queued once (task must have left CPU for good)
+static void task_queue_drain(task_t *task) {
+    if (atomic_exchange_explicit(&task->drain_queued, true, __ATOMIC_ACQ_REL)) return;
+    request_work_static(&task->drain_work, (work_func_t)task_drain, task);
+}
 
+// NOTE: caller must still call cpu_scheduler_task() if killing the current task. This never waits for the task, so it
+// is fine to call it with no locks held; do NOT call it with the tasklist lock held across a blocking operation.
+void kill_task(task_t *task) {
+    // What this does with the task:
+    //  - running on this core -> marked DEAD and caller switches away after
+    //  - running on another core -> IPI
+    //  - READY, not in kernel -> removed from rq and drained
+    //  - READY, in kernel -> leave it be; it will exit before user mode
+    //  - interruptable sleep -> woken early
+    //  - uninterruptible sleep -> leave alone
     if (task->tid <= 1) {
         kout(KERNEL_PANIC, "\n\n[ FATAL ERROR: kill_task called on tid %d! ]\n", (int)task->tid);
     }
 
+    atomic_store_explicit(&task->dying, true, __ATOMIC_RELEASE);
+
+    bool _i            = irq_save();
+    uint32_t curr_core = get_curr_core();
+    wait_queue_t *wq   = NULL;
+    bool drain         = false;
+
     lock_current();
 
-    lock_rq();
-    if (task->state == READY) {
-        rq_remove(task);
+    uint32_t core;
+    for (core = 0; core < get_n_cores(); core++) {
+        if (current[core] == task) break;
     }
-    task->state = DEAD;
+    bool running = core < get_n_cores();
+
+    lock_rq();
+    if (running) {
+        if (core == curr_core) task->state = DEAD;
+    } else if (task->state == READY) {
+        if (task->kernel_depth == 0) {
+            rq_remove(task);
+            task->state = DEAD;
+            drain       = true;
+        }
+    } else if (task->state == BLOCKED) {
+        wq = task->blocked_by;
+    }
     unlock_rq();
 
-    uint32_t i;
-    for (i = 0; i < get_n_cores(); i++) {
-        if (current[i] == task) {
-            if (i != curr_core) {
-                target = i;
-                atomic_store_explicit(&kill_pending[i], true, __ATOMIC_RELEASE);
-                send_ipi((uint8_t)cpu_cores[i].lapic_id, IPI_KILL_IRQ + 32);
-            }
-            break;
-        }
+    if (running && core != curr_core) {
+        send_ipi((uint8_t)cpu_cores[core].lapic_id, IPI_KILL_IRQ + 32);
     }
 
     unlock_current();
 
-    if (i == get_n_cores()) {
-        // Didn't find in current
-        task->drain_work.embedded = 1;
-        request_work_static(&task->drain_work, (work_func_t)task_drain, task);
-    }
-    irq_restore(_i);
+    if (drain) task_queue_drain(task);
 
-    if (target == MAX_CORES) {
-        // Either not in current or running on current core
-        return;
-    }
+    if (wq) {
+        // Lock the queue and make sure the task is actually still waiting on it
+        mutex_lock(&wq->lock);
+        task_t **link = &wq->waiting;
+        while (*link && *link != task) link = &(*link)->q_next;
 
-    uint64_t spins = 0;
-    while (atomic_load_explicit(&kill_pending[target], __ATOMIC_ACQUIRE)) {
-        if (++spins == KILL_ACK_SPIN_LIMIT) {
-            kout(KERNEL_WARN, "kill_task(): core %d didn't acknowledge killing task %d\n", (int)target, (int)task->tid);
-            break;
+        if (*link && task->killable_wait) {
+            *link        = task->q_next;
+            task->q_next = NULL;
+
+            lock_rq();
+            if (task->state == BLOCKED) task_ready(task);
+            unlock_rq();
         }
-        asm volatile("pause");
+        mutex_unlock(&wq->lock);
     }
+
+    irq_restore(_i);
+}
+
+void task_check_dying(task_t *task) {
+    if (task->state != DEAD && !atomic_load_explicit(&task->dying, __ATOMIC_ACQUIRE)) return;
+
+    lock_rq();
+    task->state = DEAD;
+    unlock_rq();
+    cpu_scheduler_task();
 }
 
 // NOTE: this just forces a schedule call; it does NOT update thread state
-// It only does anything if kill_task() flagged this core; otherwise it keeps running
+// It only does anything if the thread running on this core has been killed
 void ipi_kill_routine(registers_t *regs, void *data) {
-    // TODO: is this all correct?
     apic_send_eoi();
     uint32_t curr_core = get_curr_core();
 
@@ -266,18 +290,23 @@ void ipi_kill_routine(registers_t *regs, void *data) {
         hcf();
     }
 
-    if (!atomic_load_explicit(&kill_pending[curr_core], __ATOMIC_ACQUIRE)) {
+    // Make sure the task hasn't already left
+    task_t *task = current[curr_core];
+    if (!task || !atomic_load_explicit(&task->dying, __ATOMIC_ACQUIRE)) {
         return;
     }
 
-    // Kernel code may hold locks so don't kill it; it'll remain flagged and thus won't go back to user mode.
+    // Kernel code will exit and clean up when it returns to user mode
     if ((regs->iret_cs & 3) == 0) {
         return;
     }
 
     kout(KERNEL_INFO, "Received kill IPI on core %d, switching to another thread...\n", curr_core);
 
-    // cpu_scheduler_task_c() resets this core's GS base and acknowledges the kill.
+    lock_rq();
+    task->state = DEAD;
+    unlock_rq();
+
     cpu_scheduler_task();
 }
 
@@ -338,14 +367,14 @@ void syscall_dispatch(registers_t *regs) {
 
     unlock_current();
 
+    task->kernel_depth++;
     asm volatile("sti");
     syscall(regs, task);
     asm volatile("cli");
+    task->kernel_depth--;
 
     // Make sure we survived the syscall before returning to user mode
-    if (task->state == DEAD) {
-        cpu_scheduler_task();
-    }
+    task_check_dying(task);
 }
 
 // TODO: more efficient way to wakeup than just sending to all cores
@@ -392,7 +421,7 @@ void start_scheduler() {
 
     for (int i = 0; i < WORKERS; i++) {
         thread_group_t *group = thread_group_new(NULL, true);
-        task_t *task          = create_task("kernel_task", kernel_mm, &worker_handles, &worker_shm, &worker_fs, group, true);
+        task_t *task = create_task("kernel_task", kernel_mm, &worker_handles, &worker_shm, &worker_fs, group, true);
         if (!task) {
             panic("start_scheduler(): couldn't create worker!\n");
         }
@@ -435,16 +464,13 @@ void block(wait_queue_t *wq, task_t *task) {
 
 __attribute__((noreturn)) //
 void cpu_scheduler_task_c(uint32_t curr_core) {
-    // Clear the core's current process and tell kill_task() that this core has left the old thread. Doing both under
-    // the lock means kill_task() can't flag this core for the old thread afterwards and hit whatever runs next.
+    // Clear the core's current process. After this, kill_task() sees the old thread as not running anywhere.
     lock_current();
-    task_t *old = current[curr_core];
+    task_t *old        = current[curr_core];
     current[curr_core] = NULL;
-    atomic_store_explicit(&kill_pending[curr_core], false, __ATOMIC_RELEASE);
     unlock_current();
     if (old && old->state == DEAD) {
-        old->drain_work.embedded = 1;
-        request_work_static(&old->drain_work, (work_func_t)task_drain, old);
+        task_queue_drain(old);
     }
 
     if (!cpu_cores[curr_core].online) {
@@ -454,15 +480,28 @@ void cpu_scheduler_task_c(uint32_t curr_core) {
     // Pick the thread and mark it RUNNING under the lock, and keep using the local copy afterwards. Otherwise a
     // concurrent kill_task() could mark it DEAD between the pop and our write, and we would overwrite DEAD with
     // RUNNING and resume a thread that is being freed.
-    lock_current();
-    lock_rq();
-    task_t *task       = rq_pop();
-    current[curr_core] = task;
-    if (task) {
-        task->state = RUNNING;
+    task_t *task;
+    for (;;) {
+        lock_current();
+        lock_rq();
+        task               = rq_pop();
+        current[curr_core] = task;
+        if (task) {
+            if (atomic_load_explicit(&task->dying, __ATOMIC_ACQUIRE) && task->kernel_depth == 0) {
+                // Not in kernel; can remove now
+                task->state        = DEAD;
+                current[curr_core] = NULL;
+                unlock_rq();
+                unlock_current();
+                task_queue_drain(task);
+                continue;
+            }
+            task->state = RUNNING;
+        }
+        unlock_rq();
+        unlock_current();
+        break;
     }
-    unlock_rq();
-    unlock_current();
 
     if (task) {
         // For syscalls
