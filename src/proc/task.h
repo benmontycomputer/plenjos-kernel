@@ -85,7 +85,6 @@ struct task {
 
     wait_queue_t *blocked_by;
 
-    void *kstack_base; // Points to BOTTOM
     void *kstack_top;
 
     volatile task_state_t state; // Scheduler use

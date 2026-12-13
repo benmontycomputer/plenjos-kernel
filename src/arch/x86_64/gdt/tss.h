@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #define KERNEL_STACK_SIZE 0x10000
+#define KSTACK_MAX        8192
 
 // Add TSS entry structure
 struct tss { // 104 bytes is the minimum size of a TSS

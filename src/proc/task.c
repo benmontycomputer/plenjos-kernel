@@ -105,6 +105,13 @@ task_t *create_task(const char *name, mm_t *mm, task_handles_t *handles, task_sh
         return NULL;
     }
 
+    task->kstack_top = (void *)alloc_kstack();
+    if (!task->kstack_top) {
+        kout(KERNEL_WARN, "create_task(): alloc_kstack() returned NULL (OOM?)\n");
+        fsa_free(&_task_fsa, task);
+        return NULL;
+    }
+
     if (name) {
         strncpy(task->name, name, TASK_NAME_LEN);
         task->name[TASK_NAME_LEN - 1] = '\0';
@@ -118,8 +125,6 @@ task_t *create_task(const char *name, mm_t *mm, task_handles_t *handles, task_sh
 
     task->tid = leader ? group->tgid : __atomic_fetch_add(&next_tid, 1, __ATOMIC_SEQ_CST);
 
-    task->kstack_top = (void *)alloc_kstack();
-
     task->mm        = mm;
     task->mm_to_use = mm;
     task->handles   = handles;
@@ -130,6 +135,7 @@ task_t *create_task(const char *name, mm_t *mm, task_handles_t *handles, task_sh
     lock_tasklist();
     if (group->group_exiting) {
         unlock_tasklist();
+        free_kstack((uint64_t)task->kstack_top);
         fsa_free(&_task_fsa, task);
         return NULL;
     }

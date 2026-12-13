@@ -9,7 +9,7 @@
 #define IDE_SECONDARY_IRQ 15
 
 #define IPI_TLB_SHOOTDOWN_IRQ 18
-#define IPI_TLB_FLUSH_IRQ     19
+// #define IPI_TLB_FLUSH_IRQ     19
 #define IPI_WAKEUP_IRQ        20
 #define IPI_KILL_IRQ          21
 

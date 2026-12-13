@@ -33,9 +33,6 @@ void load_smp(void);
 uint32_t get_curr_core(void);
 uint32_t get_curr_lapic_id(void);
 
-void ipi_tlb_shootdown_routine(registers_t *regs, void *data);
-void ipi_tlb_flush_routine(registers_t *regs, void *data);
-
 uint32_t get_n_cores(void);
 
 void write_tsc_aux(uint32_t core);

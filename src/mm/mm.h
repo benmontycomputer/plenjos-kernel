@@ -129,3 +129,5 @@ int vm_page_fault_handler(mm_t *mm, ptr_t faulting_addr);
 int copy_to_user_buf(void *dest, const void *src, size_t count, bool override_write_check, mm_t *mm);
 int copy_to_kernel_buf(void *dest, const void *src, size_t count, mm_t *mm);
 ssize_t strnlen_user(mm_t *mm, uint64_t user_ptr, size_t max_len);
+
+void ipi_tlb_shootdown_routine(registers_t *regs, void *data);

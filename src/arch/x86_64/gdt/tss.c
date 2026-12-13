@@ -1,7 +1,8 @@
 // https://github.com/baponkar/KeblaOS/blob/main/kernel/src/arch/gdt/tss.c
 
-#include "arch/x86_64/gdt/tss.h"
+#include "tss.h"
 
+#include "arch/x86_64/common.h"
 #include "arch/x86_64/gdt/gdt.h"
 #include "cpu/cpu.h"
 #include "kernel.h"
@@ -9,6 +10,7 @@
 #include "mm/mm.h"
 
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 extern uint64_t gdt_entries[MAX_CORES][num_gdt_entries];
@@ -16,14 +18,47 @@ extern uint64_t gdt_entries[MAX_CORES][num_gdt_entries];
 struct tss tss_obj[MAX_CORES];
 uint64_t sched_stack_top[MAX_CORES];
 
-uint64_t alloc_kstack() {
-    uint64_t stack = atomic_fetch_add(&TSS_STACK_ADDR, PAGE_LEN * 4 + KERNEL_STACK_SIZE) + PAGE_LEN * 4;
+uint64_t kstack_bitmap[KSTACK_MAX / 64];
+uint64_t kstack_mapped[KSTACK_MAX / 64];
+mutex kstack_mutex = MUTEX_INIT;
 
-    int res = vmalloc((void *)stack, KERNEL_STACK_SIZE, VMA_RW, NULL, kernel_mm);
-    if (res) {
-        // TODO: handle gracefully
-        panic("Stack memory creation failed with res %d!\n", res);
+uint64_t alloc_kstack() {
+    bool _i = irq_save();
+    mutex_lock(&kstack_mutex);
+
+    uint64_t i = 0;
+    uint64_t j = -1ULL;
+    while (i < sizeof(kstack_bitmap) / sizeof(*kstack_bitmap)) {
+        uint64_t bits = kstack_bitmap[i];
+        if (bits != ~0ULL) {
+            j = i * 64;
+            while (bits % 2) {
+                j++;
+                bits >>= 1;
+            }
+            kstack_bitmap[i] |= 1ULL << (j % 64);
+            break;
+        }
+
+        i++;
     }
+
+    mutex_unlock(&kstack_mutex);
+    irq_restore(_i);
+
+    if (j == -1ULL) {
+        return 0;
+    }
+
+    uint64_t stack = TSS_STACK_ADDR + (PAGE_LEN * 4 + KERNEL_STACK_SIZE) * j + PAGE_LEN * 4;
+    if (!(kstack_mapped[i] & (1ULL << (j % 64)))) {
+        int res = vmalloc((void *)stack, KERNEL_STACK_SIZE, VMA_RW | VMALLOC_FIXED, NULL, kernel_mm);
+        if (res) {
+            // TODO: handle gracefully
+            panic("Stack memory creation failed with res %d!\n", res);
+        }
+    }
+    atomic_fetch_or(&kstack_mapped[i], 1ULL << (j % 64));
 
     // TODO: bounds checking; management of free vmem, etc.
 
@@ -35,7 +70,18 @@ uint64_t alloc_kstack() {
 }
 
 void free_kstack(uint64_t stack) {
-    // TODO: IMPORTANT: IMPLEMENT
+    bool _i = irq_save();
+    mutex_lock(&kstack_mutex);
+
+    uint64_t j = ((stack - KERNEL_STACK_SIZE) - (PAGE_LEN * 4) - TSS_STACK_ADDR) / (PAGE_LEN * 4 + KERNEL_STACK_SIZE);
+    uint64_t i = j / 64;
+    if (!(kstack_bitmap[i] & (1ULL << (j % 64)))) {
+        panic("free_kstack(): double free at %p!\n", stack);
+    }
+    kstack_bitmap[i] &= ~(1ULL << (j % 64));
+
+    mutex_unlock(&kstack_mutex);
+    irq_restore(_i);
 }
 
 void tss_init() {

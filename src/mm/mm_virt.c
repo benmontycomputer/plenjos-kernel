@@ -1,4 +1,5 @@
 #include "arch/x86_64/apic/apic.h"
+#include "arch/x86_64/common.h"
 #include "arch/x86_64/irq.h"
 #include "cpu/cpu.h"
 #include "lib/kmalloc.h"
@@ -263,6 +264,9 @@ int vmalloc(void *virt_hint, size_t size, vma_flags_t requested_flags, vm_area_t
 
     // TODO: check for user flag and validate that we actually pick a virtual memory address in user/kernel range
     // TODO: once we search for a range, honor requested_flags' FIXED option
+    if ((requested_flags & VMA_TYPE_MASK) != VMA_TYPE_ANON) {
+        panic("vmalloc(): non-ANON type requested!\n");
+    }
 
     uint64_t pt_flags, page_flags;
     ptr_t start, end;
@@ -410,7 +414,7 @@ static void vma_unref_backing(vm_area_t *vma) {
     }
     case VMA_TYPE_FILE:
     default: {
-        panic("vm_destroy_area(): invalid shared vma type %u!\n", vma->flags & VMA_TYPE_MASK);
+        panic("vma_unref_backing(): invalid shared vma type %u!\n", vma->flags & VMA_TYPE_MASK);
         break;
     }
     }
@@ -420,14 +424,6 @@ static void vma_unref_backing(vm_area_t *vma) {
 void vm_destroy_area(vm_area_t *vma) {
     vma_unref_backing(vma);
     fsa_free(&_vma_fsa, vma);
-}
-
-static bool page_table_reap_if_empty(pte_t *table) {
-    for (int i = 0; i < 512; i++) {
-        if (pte_present(table[i])) return false;
-    }
-
-    return true;
 }
 
 // Caller must free the backing
@@ -464,17 +460,10 @@ static void _vmfree_nolock(vm_area_t *vma, mm_t *mm) {
             pt_table = pte_to_table(pd_table[i_pd]);
         }
 
+        // TODO: once we add freeing for anonymous mappings, this may have to switch to unsetting present or something
+        // so the anon handler can free the pages after flushing tlb. However, it must also ensure that this doesn't get
+        // confused for a swap index.
         pt_table[i_pt] = 0ULL;
-
-        if (page_table_reap_if_empty(pt_table)) {
-            pd_table[i_pd] = 0ULL;
-        }
-
-        if (page_table_reap_if_empty(pd_table)) {
-            pdpt_table[i_pdpt] = 0ULL;
-        }
-
-        // Don't reap pml4 entries (pdpt_table), as they might be global kernel ones and there is little benefit
     }
 
     flush_tlb_range(vma->start, vma->end, mm);
@@ -495,8 +484,8 @@ int vmfree_shm(void *virt, mm_t *mm) {
         rwsem_release_write(&mm->lock);
         return -EINVAL;
     }
-    
-    struct shm *s = vma->backing;        // grab it before the VMA is freed
+
+    struct shm *s = vma->backing; // grab it before the VMA is freed
     if (vma->start == (ptr_t)virt) {
         _vmfree_nolock(vma, mm);
 
@@ -509,29 +498,51 @@ int vmfree_shm(void *virt, mm_t *mm) {
     }
 }
 
-static inline void flush_ipi_all() {
-    if (!smp_loaded) return;
+static atomic_bool flush_pending[MAX_CORES];
+static atomic_flag shootdown_lock = ATOMIC_FLAG_INIT;
 
-    uint32_t curr_core = get_curr_core();
-    uint32_t n_cores   = get_n_cores();
+static inline void reload_cr3() {
+    uint64_t cr3;
+    asm volatile("mov %%cr3, %0" : "=r"(cr3));
+    asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
+}
 
-    for (uint32_t i = 0; i < n_cores; i++) {
-        if (cpu_cores[i].online && i != curr_core) {
-            send_ipi(cpu_cores[i].lapic_id, IPI_TLB_SHOOTDOWN_IRQ + 32); // IPI for tlb shootdown
-        }
+static void service_flush() {
+    uint32_t curr = get_curr_core();
+    if (atomic_load(&flush_pending[curr])) {
+        reload_cr3();
+        atomic_store(&flush_pending[curr], false);
     }
 }
 
-// Function to flush the entire TLB (by writing to cr3)
-static inline void flush_tlb_all() {
-    uint64_t cr3;
-    // Get the current value of CR3 (the base of the PML4 table)
-    asm volatile("mov %%cr3, %0" : "=r"(cr3));
+void ipi_tlb_shootdown_routine(registers_t *regs, void *data) {
+    service_flush();
+    apic_send_eoi();
+}
 
-    // Write the value of CR3 back to itself, which will flush the TLB
-    asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
+static void flush_tlb_all() {
+    bool _i       = irq_save();
+    uint32_t self = get_curr_core();
 
-    flush_ipi_all();
+    while (atomic_flag_test_and_set(&shootdown_lock)) service_flush();
+
+    reload_cr3();
+    if (smp_loaded) {
+        for (uint32_t i = 0; i < get_n_cores(); i++) {
+            if (i == self || !cpu_cores[i].online) continue;
+            atomic_store(&flush_pending[i], true);
+            send_ipi(cpu_cores[i].lapic_id, IPI_TLB_SHOOTDOWN_IRQ + 32);
+        }
+        for (uint32_t i = 0; i < get_n_cores(); i++) {
+            while (atomic_load(&flush_pending[i])) {
+                service_flush();
+                asm volatile("pause");
+            }
+        }
+    }
+
+    atomic_flag_clear(&shootdown_lock);
+    irq_restore(_i);
 }
 
 // MAKE SURE TO SEND THE IPI AFTER CALLING THIS FUNCTION
@@ -921,7 +932,7 @@ ret:
 
 // TODO: fault pages in
 ssize_t strnlen_user(mm_t *mm, uint64_t user_ptr, size_t max_len) {
-    size_t len = 0;
+    size_t len  = 0;
     ssize_t res = -ENAMETOOLONG;
 
     rwsem_acquire_read(&mm->lock);

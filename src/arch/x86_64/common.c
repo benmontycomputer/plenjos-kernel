@@ -46,7 +46,6 @@ void init_x86_64() {
     kout(KERNEL_INFO, "Started BSP APIC timer.\n");
 
     irq_set_handler(IPI_TLB_SHOOTDOWN_IRQ, &ipi_tlb_shootdown_routine, NULL);
-    irq_set_handler(IPI_TLB_FLUSH_IRQ, &ipi_tlb_flush_routine, NULL);
     irq_set_handler(IPI_KILL_IRQ, &ipi_kill_routine, NULL);
     irq_set_handler(IPI_WAKEUP_IRQ, &ipi_wakeup_routine, NULL);
 

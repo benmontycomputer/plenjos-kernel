@@ -65,31 +65,6 @@ void setup_bs_gs_base() {
     write_msr(IA32_KERNEL_GS_BASE, (uint64_t)cpu_cores[0].kernel_gs_base);
 }
 
-// We reload the entire TLB on every shootdown because the IPI latency dwarfs the difference between single and full
-// shootdown.
-
-void ipi_tlb_shootdown_routine(registers_t *regs, void *data) {
-    // kout(KERNEL_INFO, "IPI on core %d\n", get_curr_core());
-    uint64_t cr3;
-    // Get the current value of CR3 (the base of the PML4 table)
-    asm volatile("mov %%cr3, %0" : "=r"(cr3));
-
-    // Write the value of CR3 back to itself, which will flush the TLB
-    asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
-    apic_send_eoi();
-}
-
-void ipi_tlb_flush_routine(registers_t *regs, void *data) {
-    // kout(KERNEL_INFO, "IPI on core %d\n", get_curr_core());
-    uint64_t cr3;
-    // Get the current value of CR3 (the base of the PML4 table)
-    asm volatile("mov %%cr3, %0" : "=r"(cr3));
-
-    // Write the value of CR3 back to itself, which will flush the TLB
-    asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
-    apic_send_eoi();
-}
-
 void write_tsc_aux(uint32_t core) {
     write_msr(IA32_TSC_AUX_MSR, core);
 }
