@@ -11,11 +11,14 @@
 
 #define FSCACHE_FLAG_DIRTY       0x1
 #define FSCACHE_FLAG_MOUNT_POINT 0x2
+#define FSCACHE_FLAG_STATIC      0x4 // Don't fsa_free() even if ref_count is 0
 
 #define FSCACHE_INIT_NODES 4096
 
 // This should be returned as positive, not negative
 #define FSCACHE_REQUEST_NODE_ONE_LEVEL_AWAY 1
+
+#define FSCACHE_STATIC_NODE(ops) { .flags = FSCACHE_FLAG_STATIC, .fsops = (ops) }
 
 typedef uint16_t fscache_flags_t;
 

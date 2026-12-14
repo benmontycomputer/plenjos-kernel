@@ -31,5 +31,8 @@ void gfx_blit(int x, int y, int w, int h, const uint32_t *src, size_t src_stride
 
 void gfx_present(rect_t r);
 
+// The overlap of a and b; its width and height are 0 if there is none
+rect_t rect_intersect(rect_t a, rect_t b);
+
 // The smallest rect containing both a and b
 rect_t rect_union(rect_t a, rect_t b);

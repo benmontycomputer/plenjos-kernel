@@ -59,9 +59,10 @@ vfs_ops_block_t devfs_root_ops = {
 ssize_t devfs_endpoint_read(vfs_handle_t *handle, void *buf, size_t len);
 ssize_t devfs_endpoint_write(vfs_handle_t *handle, const void *buf, size_t len);
 off_t devfs_endpoint_seek(vfs_handle_t *handle, off_t offset, vfs_seek_whence_t whence);
+int devfs_endpoint_close(vfs_handle_t *handle);
 
 vfs_ops_block_t devfs_endpoint_ops = {
-    .close        = NULL,
+    .close        = devfs_endpoint_close,
     .create_child = NULL,
     .fsname       = "devfs",
     .load_node    = NULL,
@@ -262,11 +263,26 @@ ssize_t devfs_endpoint_write(vfs_handle_t *handle, const void *buf, size_t len) 
 
 off_t devfs_endpoint_seek(vfs_handle_t *handle, off_t offset, vfs_seek_whence_t whence) {
     endpoint_t *endpoint = devfs_get_endpoint_from_handle(handle);
-    if (!endpoint->driver || !endpoint->driver->seek) {
-        kout(KERNEL_WARN, "devfs_endpoint_seek(): driver or seek func is NULL!\n");
+    if (!endpoint->driver) {
+        kout(KERNEL_WARN, "devfs_endpoint_seek(): driver is NULL!\n");
         return -EIO;
     }
+    if (!endpoint->driver->seek) {
+        return -ESPIPE;
+    }
     return endpoint->driver->seek(handle, offset, whence);
+}
+
+int devfs_endpoint_close(vfs_handle_t *handle) {
+    endpoint_t *endpoint = devfs_get_endpoint_from_handle(handle);
+    if (!endpoint->driver) {
+        kout(KERNEL_WARN, "devfs_endpoint_close(): driver or seek func is NULL!\n");
+        return -EIO;
+    }
+    if (endpoint->driver->close) {
+        return endpoint->driver->close(handle);
+    }
+    return 0;
 }
 
 endpoint_t *devfs_get_endpoint_from_handle(vfs_handle_t *handle) {

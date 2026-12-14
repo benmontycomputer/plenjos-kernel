@@ -55,7 +55,6 @@ int syscall_routine_ftruncate(int fd, off_t length, task_t *task);
 // (next 3 lowest: setuid, setgid, sticky). The create and directory flags can't be specified simultaneously; if the
 // create flag is set, only regular files can be created.
 int syscall_routine_open(const char *restrict path, syscall_open_flags_t flags, mode_t mode, task_t *task);
-int syscall_routine_close(int fd, task_t *task);
 
 // These functions fill out_stat, which must be a user-space pointer to a struct stat
 int syscall_routine_fstatat(int dirfd, const char *restrict pathname, uint64_t out_stat_ptr, int flags, task_t *task, mm_t *mm);

@@ -8,6 +8,8 @@
 #include "plenjos/types.h"
 #include "stdint.h"
 
+#include <limits.h>
+
 void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
     uint64_t call = CALL(regs);
 
@@ -42,7 +44,7 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
     }
     case SYSCALL_TRUNCATE: {
         const char *path = NULL;
-        regs->rax = handle_string_arg(ARG1(regs), &path, mm);
+        regs->rax        = handle_string_arg(ARG1(regs), &path, mm);
         if (path) {
             regs->rax = (uint64_t)syscall_routine_truncate(path, ARG2(regs), task);
             kfree_heap(path);
@@ -63,8 +65,20 @@ void syscall_handle_fs_call(registers_t *regs, task_t *task, mm_t *mm) {
         }
         break;
     }
+    case SYSCALL_DUP2: {
+        if (ARG1(regs) > INT_MAX || ARG2(regs) > INT_MAX) {
+            regs->rax = (uint64_t)-EBADF;
+            break;
+        }
+        regs->rax = (uint64_t)task_handles_dup2(task->handles, (int)ARG1(regs), (int)ARG2(regs));
+        break;
+    }
     case SYSCALL_CLOSE: {
-        regs->rax = (uint64_t)syscall_routine_close(ARG1(regs), task);
+        if (ARG1(regs) > INT_MAX) {
+            regs->rax = (uint64_t)-EBADF;
+            break;
+        }
+        regs->rax = (uint64_t)task_handles_free_fd(task->handles, ARG1(regs));
         break;
     }
     case SYSCALL_FSTATAT: {

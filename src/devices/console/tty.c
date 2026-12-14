@@ -65,13 +65,15 @@ static int tty_default_out(void *func_args) {
             } else if (i == 6 && !memcmp(tty->out_buf, "\x1b[?25l", i)) {
                 // Disable cursor
                 setcursor(false);
-            } else if ((i == 3 && !memcmp(tty->out_buf, "\x1b[K", i)) || (i == 4 && !memcmp(tty->out_buf, "\x1b[0K", i))) {
+            } else if ((i == 3 && !memcmp(tty->out_buf, "\x1b[K", i))
+                       || (i == 4 && !memcmp(tty->out_buf, "\x1b[0K", i))) {
                 // Clear from cursor (inclusive) to end of line
                 console_clear_to_eol();
             } else if (i == 4 && !memcmp(tty->out_buf, "\x1b[7m", i)) {
                 // Invert
                 set_invert(true);
-            } else if ((i == 3 && !memcmp(tty->out_buf, "\x1b[m", i)) || (i == 4 && !memcmp(tty->out_buf, "\x1b[0m", i))) {
+            } else if ((i == 3 && !memcmp(tty->out_buf, "\x1b[m", i))
+                       || (i == 4 && !memcmp(tty->out_buf, "\x1b[0m", i))) {
                 // Reset
                 set_invert(false);
                 set_color(DEFAULT_FG, DEFAULT_BG);
@@ -155,6 +157,7 @@ endpoint_driver_t _tty_endpoint_driver = {
     .read  = tty_read,
     .write = tty_write,
     .seek  = NULL,
+    .close = NULL,
 };
 
 int setup_main_tty() {

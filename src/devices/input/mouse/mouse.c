@@ -59,9 +59,8 @@ int mouse_register(ring_buffer_t **out, endpoint_t **endpoint_out) {
                 kout(KERNEL_WARN, "OOM: mouse_register(): fsa_alloc() failed!\n");
                 return -ENOMEM;
             }
-            mice[i]->item_count = MOUSE_BUFFER_SIZE;
-            mice[i]->item_size  = sizeof(mouse_event_t);
-            *out                = mice[i];
+            *mice[i] = (ring_buffer_t)RING_BUFFER_INIT(MOUSE_BUFFER_SIZE, sizeof(mouse_event_t));
+            *out     = mice[i];
 
             char name[NAME_MAX + 1];
             populate_string_hexnum(name, sizeof(name), "mouse", (uint32_t)i);

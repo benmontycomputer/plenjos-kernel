@@ -38,6 +38,9 @@ typedef enum {
     // int open(const char *path, syscall_open_flags_t flags, mode_t mode)
     // `mode` is only used when SYSCALL_OPEN_FLAG_CREATE is set. Returns the new fd, or -errno.
     SYSCALL_OPEN,
+    // int dup2(int oldfd, int newfd);
+    // Does nothing if oldfd == newfd
+    SYSCALL_DUP2,
     // int close(int fd)
     // Returns 0 or -errno.
     SYSCALL_CLOSE,
@@ -159,7 +162,8 @@ typedef enum {
     // child of the caller.
     SYSCALL_WAITPID,
 
-    // int create_pty(int *master_fd, int *slave_fd, const struct winsize *ws)
+    // int create_pty(int *master_fd, int *slave_fd, int flags) TODO: const struct winsize *ws
+    // flags can be SYSCALL_OPEN_FLAG_NONBLOCK (but this only applies to master)
     SYSCALL_CREATE_PTY,
 } syscalls_call;
 

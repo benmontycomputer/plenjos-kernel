@@ -75,6 +75,7 @@ typedef struct endpoint_driver {
     vfs_read_func_t read;
     vfs_write_func_t write;
     vfs_seek_func_t seek;
+    vfs_close_func_t close;
 
     uint64_t major;
     uint16_t flags;

@@ -104,6 +104,7 @@ mm_t *mm_clone(mm_t *mm) {
         vm_area_t *vma;
         int res = vma_clone_nolock(vma_old, new_mm, mm, &vma);
         if (res) {
+            kout(KERNEL_WARN, "mm_clone(): vma_clone_nolock() returned %d\n", res);
             mm_unref(new_mm);
             new_mm = NULL;
             goto cleanup;

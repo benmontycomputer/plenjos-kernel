@@ -112,9 +112,8 @@ int kbd_register(ring_buffer_t **out, endpoint_t **endpoint_out) {
                 kout(KERNEL_WARN, "OOM: kbd_register(): fsa_alloc() failed!\n");
                 return -ENOMEM;
             }
-            keyboards[i]->item_count = KBD_BUFFER_SIZE;
-            keyboards[i]->item_size  = sizeof(kbd_event_t);
-            *out                     = keyboards[i];
+            *keyboards[i] = (ring_buffer_t)RING_BUFFER_INIT(KBD_BUFFER_SIZE, sizeof(kbd_event_t));
+            *out          = keyboards[i];
 
             char name[NAME_MAX + 1];
             populate_string_hexnum(name, sizeof(name), "kbd", (uint32_t)i);

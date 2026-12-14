@@ -106,6 +106,7 @@ uint64_t *alloc_paging_node(void);
 // DO NOT USE IN SMP CONTEXT; just for acpi tables
 bool vm_is_mapped(void *virt, mm_t *mm);
 int vmmap(physptr_t phys_start, void *virt_start, size_t len, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm);
+// IMPORTANT: make sure to ref shm first!
 int vmmap_shm(struct shm *shm, void *virt_start, size_t len, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm);
 int vmalloc(void *virt_hint, size_t size, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm);
 int vmfree_shm(void *virt, mm_t *mm);

@@ -347,6 +347,7 @@ cleanup:
     return res;
 }
 
+// IMPORTANT: make sure to ref shm first!
 int vmmap_shm(struct shm *shm, void *virt_hint, size_t len, vma_flags_t requested_flags, vm_area_t **out, mm_t *mm) {
     // TODO: check for user flag and validate that we actually pick a virtual memory address in user/kernel range
     // TODO: once we search for a range, honor requested_flags' FIXED option
@@ -556,6 +557,16 @@ void flush_tlb_range(ptr_t start, ptr_t end, mm_t *mm) {
 }
 
 int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out) {
+    if ((old_vma->flags & VMA_TYPE_MASK) == VMA_TYPE_SHM) {
+        int res = vmmap_shm(old_vma->backing, (void *)old_vma->start, old_vma->end - old_vma->start, VMALLOC_FIXED | old_vma->flags, out, dest);
+        if (res) {
+            kout(KERNEL_WARN, "vma_clone_nolock(): vmmap_shm returned %d\n", res);
+        } else {
+            shm_ref(old_vma->backing);
+        }
+        return res;
+    }
+
     uint64_t pt_flags, page_flags, start, end;
     vm_area_t *vma = NULL;
     int res = _vm_prepare_range_nolock((void *)old_vma->start, old_vma->end - old_vma->start, old_vma->flags, dest,
@@ -580,7 +591,6 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
     if ((old_vma->flags & VMA_TYPE_MASK) != VMA_TYPE_ANON) {
         // Direct map
         switch (old_vma->flags & VMA_TYPE_MASK) {
-        case VMA_TYPE_SHM:
         case VMA_TYPE_NON_ANON: {
             for (ptr_t pos = start; pos < end; pos += PAGE_LEN) {
                 physptr_t old_phys = get_physaddr(pos, src);
@@ -609,11 +619,6 @@ int vma_clone_nolock(vm_area_t *old_vma, mm_t *dest, mm_t *src, vm_area_t **out)
             panic("vma_clone_nolock(): unsupported vma type %u!\n", vma->flags & VMA_TYPE_MASK);
             break;
         }
-        }
-
-        if ((old_vma->flags & VMA_TYPE_MASK) == VMA_TYPE_SHM) {
-            vma->backing = old_vma->backing;
-            shm_ref(old_vma->backing);
         }
     } else {
         // Copy

@@ -56,7 +56,7 @@ static inline void usbkbd_boot_send_from_packet(ring_buffer_t *buffer_state, uin
     }
 
     event.code = res_code;
-    ring_buffer_push(buffer_state, &event);
+    ring_buffer_push(buffer_state, &event, false);
 }
 
 static void usbkbd_report(void *data, const uint8_t *buf, size_t len, int result);
@@ -116,7 +116,7 @@ static void usbkbd_report(void *data, const uint8_t *buf, size_t len, int result
             event.code        = usbkbd_boot_modcodes[i];
             event.mods        = mods_translated;
 
-            ring_buffer_push(buffer_state, &event);
+            ring_buffer_push(buffer_state, &event, false);
         }
     }
 

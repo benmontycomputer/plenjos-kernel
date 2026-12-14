@@ -60,3 +60,7 @@ int faccessat(int dirfd, const char *pathname, int mode, int flags) {
 int access(const char *pathname, int mode) {
     return faccessat(AT_FDCWD, pathname, mode, 0);
 }
+
+int dup2(int oldfd, int newfd) {
+    return syscall_dup2(oldfd, newfd);
+}

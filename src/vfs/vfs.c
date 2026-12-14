@@ -1,9 +1,9 @@
 #include "vfs/vfs.h"
 
 #include "kernel.h" // for _KERNEL_FSCACHE_CHECK_LOCKS
+#include "lib/kmalloc.h"
 #include "lib/mode.h"
 #include "lib/stdio.h"
-#include "lib/kmalloc.h"
 #include "plenjos/errno.h"
 #include "plenjos/syscall.h"
 #include "vfs/kernelfs.h"
@@ -20,6 +20,11 @@ void vfs_init() {
     fscache_init();
 }
 
+int vfs_handle_ref(vfs_handle_t *handle) {
+    return atomic_fetch_add(&handle->ref_cnt, 1);
+}
+
+// Equivalent to vfs_handle_unref
 int vfs_close(vfs_handle_t *f) {
     if (!f) {
         return -EINVAL;
@@ -31,10 +36,10 @@ int vfs_close(vfs_handle_t *f) {
     }
 
     fscache_node_t *backing_node = f->backing_node;
-    int res                      = 0;
+    int res;
 
     if (backing_node == NULL || backing_node->fsops == NULL || backing_node->fsops->close == NULL) {
-        kfree_heap(f);
+        res = 0;
     } else {
         res = f->backing_node->fsops->close(f);
     }
@@ -42,6 +47,8 @@ int vfs_close(vfs_handle_t *f) {
     if (backing_node) {
         fscache_node_unref(f->backing_node);
     }
+
+    kfree_heap(f);
 
     return res;
 }
@@ -155,8 +162,9 @@ off_t vfs_seek(vfs_handle_t *f, off_t offset, vfs_seek_whence_t whence) {
     return f->backing_node->fsops->seek(f, offset, whence);
 }
 
-// Helper function to create a vfs_handle_t; DOES NOT check permissions. out MUST NOT be NULL.
-static int vfs_helper_create_handle(fscache_node_t *node, access_t access, vfs_handle_t **out) {
+// Helper function to create a vfs_handle_t; DOES NOT check permissions. out MUST NOT be NULL. Fscache node must be
+// locked.
+int vfs_helper_create_handle(fscache_node_t *node, access_t access, vfs_handle_flags_t flags, vfs_handle_t **out) {
 #ifdef _KERNEL_FSCACHE_CHECK_LOCKS
     if (!rw_lock_is_some_locked(&node->rwlock)) {
         kout(KERNEL_PANIC, "vfs_helper_create_handle(): node must already be locked!\n");
@@ -177,6 +185,7 @@ static int vfs_helper_create_handle(fscache_node_t *node, access_t access, vfs_h
 
     handle->access  = access;
     handle->ref_cnt = 1;
+    handle->flags   = flags;
 
     // TODO: implement this properly?
     memset(handle->instance_data, 0, sizeof(handle->instance_data));
@@ -185,10 +194,6 @@ static int vfs_helper_create_handle(fscache_node_t *node, access_t access, vfs_h
     // No final lock check needed; that's done in fscache_node_ref
 
     return 0;
-}
-
-int vfs_handle_ref(vfs_handle_t *handle) {
-    return atomic_fetch_add(&handle->ref_cnt, 1);
 }
 
 static inline fscache_node_t *vfs_at_get_node(vfs_handle_t *at, const char *path, const char *func) {
@@ -228,10 +233,14 @@ int vfs_openat(vfs_handle_t *at, const char *path, syscall_open_flags_t flags, m
         return -EINVAL;
     }
 
-    if (flags & (0xFFFFFF88)) {
+    if (flags & (0xFFFFDF80)) {
         kout(KERNEL_WARN, "flags %x not fully implemented!\n", flags);
         return -EINVAL;
     }
+
+    vfs_handle_flags_t handle_flags = 0;
+    if (flags & SYSCALL_OPEN_FLAG_APPEND) handle_flags |= VFS_APPEND;
+    if (flags & SYSCALL_OPEN_FLAG_NONBLOCK) handle_flags |= VFS_NONBLOCK;
 
     // First, find the fscache node
     fscache_node_t *node = NULL;
@@ -280,7 +289,7 @@ int vfs_openat(vfs_handle_t *at, const char *path, syscall_open_flags_t flags, m
             }
 
             if (out) {
-                res = vfs_helper_create_handle(new_node, handle_access, out);
+                res = vfs_helper_create_handle(new_node, handle_access, handle_flags, out);
             }
 
             _fscache_release_node_readable(new_node);
@@ -338,7 +347,7 @@ int vfs_openat(vfs_handle_t *at, const char *path, syscall_open_flags_t flags, m
         }
 
         if (out) {
-            res = vfs_helper_create_handle(node, handle_access, out);
+            res = vfs_helper_create_handle(node, handle_access, handle_flags, out);
         }
 
         goto cleanup_and_return;

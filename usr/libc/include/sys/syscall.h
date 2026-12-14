@@ -25,6 +25,8 @@ int syscall_close(int fd);
 
 int syscall_fstatat(int dirfd, const char *restrict pathname, struct stat *restrict buf, int flags);
 
+int syscall_dup2(int oldfd, int newfd);
+
 uint64_t syscall_get_fb(fb_info_t *out_fb_info);
 
 void *syscall_memmap(void *hint, size_t length, syscall_memmap_flags_t flags);
@@ -48,6 +50,9 @@ pid_t syscall_fork();
 int syscall_exec(const char *path, char *const argv[], char *const envp[], size_t argc, size_t envc);
 
 int syscall_waitpid(pid_t pid);
+
+// Only O_NONBLOCK is valid
+int syscall_create_pty(int *master_fd, int *slave_fd, syscall_open_flags_t flags);
 
 _Noreturn void syscall_exit(int status);
 _Noreturn void syscall_exit_group(int status);

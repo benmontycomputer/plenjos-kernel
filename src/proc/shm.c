@@ -70,12 +70,12 @@ struct shm *shm_alloc(size_t size, task_t *owner, bool others_can_write) {
 static inline void shm_unref_nolock(struct shm *shm) {
     int old = atomic_fetch_sub(&shm->ref_cnt, 1);
     if (old < 1) {
-        panic("shm_free(): old was %d!\n", old);
+        panic("shm_unref_nolock(): old was %d!\n", old);
     } else if (old == 1 && !shm->owner_ref) {
         // No more references
         int res = rbtree_remove(&_shm_tree, &shm->node);
         if (res) {
-            panic("shm_unref(): rbtree_remove() returned %d!\n", res);
+            panic("shm_unref_nolock(): rbtree_remove() returned %d!\n", res);
         }
         for (size_t i = 0; i < shm->size / PAGE_LEN; i++) {
             if (shm->frames[i] != 0 && shm->frames[i] != SWAP_FRAME_UNMAPPED) {

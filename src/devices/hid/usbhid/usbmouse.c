@@ -36,7 +36,7 @@ static void usbmouse_report(void *data, const uint8_t *buf, size_t len, int resu
 
     ring_buffer_push(
         buffer_state,
-        &(mouse_event_t) { .buttons = buf[0], .dx = (int)(signed char)buf[1], .dy = (int)(signed char)buf[2] });
+        &(mouse_event_t) { .buttons = buf[0], .dx = (int)(signed char)buf[1], .dy = (int)(signed char)buf[2] }, false);
 }
 
 int usbmouse_driver_init(usb_interface_t *iface) {

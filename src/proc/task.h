@@ -154,6 +154,7 @@ int task_handles_alloc_fd(task_handles_t *handles, vfs_handle_t *handle);
 int task_handles_free_fd(task_handles_t *handles, int fd);
 int task_handles_ref(task_handles_t *handles);
 int task_handles_unref(task_handles_t *handles);
+int task_handles_dup2(task_handles_t *handles, int oldfd, int newfd);
 
 /* task_shm.c */
 int task_shm_ref(task_shm_t *task_shm);

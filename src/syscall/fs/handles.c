@@ -37,15 +37,3 @@ int syscall_routine_open(const char *restrict path, syscall_open_flags_t flags, 
 
     return fd;
 }
-
-int syscall_routine_close(int fd, task_t *task) {
-    vfs_handle_t *handle = task_handles_get_fd(task->handles, fd);
-    if (!handle) {
-        return -EINVAL;
-    }
-
-    task_handles_free_fd(task->handles, fd);
-
-    vfs_close(handle);
-    return 0;
-}

@@ -28,6 +28,9 @@ typedef enum vfs_seek_whence {
 // NOTE: len > SSIZE_MAX is UNDEFINED BEHAVIOR and should never be called for the raw read and write funcs. vfs_read()
 // and vfs_write() do handle this.
 
+// NOTE: these functions do NOT need to check for handle->backing_node; vfs_* must check that in order to find these
+// functions in the first place.
+
 // User-invocable functions:
 
 // The read function reads from almost all file types, but it doubles as getdents for directories
@@ -68,6 +71,7 @@ typedef bool (*vfs_mount_func_t)(const char *device, fscache_node_t *mount_point
 
 typedef unsigned char vfs_handle_flags_t;
 
+// These flags must be handled by the backing driver
 #define VFS_NONBLOCK 0x01 // Don't wait for e.g. keypress, etc.
 #define VFS_APPEND   0x02 // Seek to end on write
 
@@ -135,3 +139,5 @@ off_t vfs_seek(vfs_handle_t *f, off_t offset, vfs_seek_whence_t whence);
 int vfs_openat(vfs_handle_t *at, const char *path, syscall_open_flags_t flags, mode_t mode_if_create, uid_t uid,
                vfs_handle_t **out);
 int vfs_mkdirat(vfs_handle_t *at, const char *path, struct kstat stat);
+
+int vfs_helper_create_handle(fscache_node_t *node, access_t access, vfs_handle_flags_t flags, vfs_handle_t **out);

@@ -56,6 +56,11 @@ int syscall_fstatat(int dirfd, const char *restrict pathname, struct stat *restr
     return (int)syscall(SYSCALL_FSTATAT, (uint64_t)dirfd, (uint64_t)pathname, (uint64_t)buf, (uint64_t)flags, 0, 0);
 }
 
+int syscall_dup2(int oldfd, int newfd) {
+    return (int)syscall(SYSCALL_DUP2, (uint64_t)oldfd, (uint64_t)newfd, 0, 0, 0, 0);
+}
+
+
 uint64_t syscall_get_fb(fb_info_t *out_fb_info) {
     return syscall(SYSCALL_GET_FB, (uint64_t)out_fb_info, 0, 0, 0, 0, 0);
 }
@@ -105,6 +110,10 @@ pid_t syscall_fork() {
 
 int syscall_waitpid(pid_t pid) {
     return (int)syscall(SYSCALL_WAITPID, (uint64_t)pid, 0, 0, 0, 0, 0);
+}
+
+int syscall_create_pty(int *master_fd, int *slave_fd, syscall_open_flags_t flags) {
+    return (int)syscall(SYSCALL_CREATE_PTY, (uint64_t)master_fd, (uint64_t)slave_fd, flags, 0, 0, 0);
 }
 
 _Noreturn void syscall_exit(int status) {

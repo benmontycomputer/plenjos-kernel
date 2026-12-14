@@ -46,13 +46,15 @@ override PINT_LIBS := -L ../libplenja/lib -lplenja
 override GUI_CFILES := apps/gui/main.c apps/gui/gfx.c
 override SHMGFX_CFILES := apps/shmgfx/main.c
 override SHMGFX_OBJ := $(addprefix obj/,$(SHMGFX_CFILES:.c=.c.o))
+override TERM_CFILES := apps/term/main.c
+override TERM_OBJ := $(addprefix obj/,$(TERM_CFILES:.c=.c.o))
 override GUI_OBJ := $(addprefix obj/,$(GUI_CFILES:.c=.c.o)) obj/apps/gui/font.o
 override OBJ := $(addprefix obj/,$(CFILES:.c=.c.o) $(ASFILES:.S=.S.o) $(NASMFILES:.asm=.asm.o) $(PSFFILES:.psf=.psf.o))
 override HEADER_DEPS := $(addprefix obj/,$(CFILES:.c=.c.d) $(ASFILES:.S=.S.d))
 
 # Default target. This must come first, before header dependencies.
 .PHONY: all
-all: bin/$(OUTPUT) bin/tetris bin/pint bin/gui bin/shmgfx
+all: bin/$(OUTPUT) bin/tetris bin/pint bin/gui bin/shmgfx bin/term
 
 # Include header dependencies.
 -include $(HEADER_DEPS)
@@ -77,6 +79,10 @@ bin/gui: GNUmakefile linker.lds $(GUI_OBJ)
 bin/shmgfx: GNUmakefile linker.lds $(SHMGFX_OBJ)
 	mkdir -p "$$(dirname $@)"
 	$(CC) $(SHMGFX_OBJ) $(CFLAGS) $(LDFLAGS) -o $@
+
+bin/term: GNUmakefile linker.lds $(TERM_OBJ)
+	mkdir -p "$$(dirname $@)"
+	$(CC) $(TERM_OBJ) $(CFLAGS) $(LDFLAGS) -o $@
 
 # The console font, embedded as _binary_ter_v16b_psf_start. objcopy names symbols after the path it's given, so it's run
 # from the font's directory.

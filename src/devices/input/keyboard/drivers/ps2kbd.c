@@ -88,7 +88,7 @@ static void keyboard_irq_routine(registers_t *regs, void *data) {
             event.mods  = get_mods();
 
             if (in_console_mode) {
-                ring_buffer_push(buf_state, &event);
+                ring_buffer_push(buf_state, &event, false);
             }
 
             // Reset state
@@ -152,7 +152,7 @@ static void keyboard_irq_routine(registers_t *regs, void *data) {
     event.mods = get_mods();
 
     if (in_console_mode) {
-        ring_buffer_push(buf_state, &event);
+        ring_buffer_push(buf_state, &event, false);
     }
 
 end:

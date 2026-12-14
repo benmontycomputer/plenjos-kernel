@@ -22,7 +22,7 @@ static int min_int(int a, int b) {
 }
 
 // The overlap of a and b; its width and height are 0 if there is none
-static rect_t rect_intersect(rect_t a, rect_t b) {
+rect_t rect_intersect(rect_t a, rect_t b) {
     int x0 = max_int(a.x, b.x);
     int y0 = max_int(a.y, b.y);
     int x1 = min_int(a.x + a.w, b.x + b.w);

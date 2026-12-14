@@ -3,6 +3,7 @@
 #include "arch/x86_64/common.h"
 #include "arch/x86_64/cpuid/cpuid.h"
 #include "arch/x86_64/gdt/gdt.h"
+#include "devices/console/pty.h"
 #include "devices/input/keyboard/keyboard.h"
 #include "kernel.h"
 #include "lib/kmalloc.h"
@@ -201,6 +202,60 @@ void syscall(registers_t *regs, task_t *task) {
     }
     case SYSCALL_SHM_FREE: {
         regs->rax = (uint64_t)syscall_routine_shm_free(ARG1(regs), task);
+        break;
+    }
+    case SYSCALL_CREATE_PTY: {
+        // TODO: winsize
+        if (ARG3(regs) & ~(uint64_t)SYSCALL_OPEN_FLAG_NONBLOCK) {
+            regs->rax = (uint64_t)-EINVAL;
+            break;
+        }
+        vfs_handle_t *master, *slave;
+        struct pty *pty = pty_create();
+        if (!pty) {
+            regs->rax = (uint64_t)-ENOMEM;
+            break;
+        }
+
+        int res = pty_open_master(pty, !!(ARG3(regs) & SYSCALL_OPEN_FLAG_NONBLOCK), &master);
+        if (res) {
+            regs->rax = (uint64_t)res;
+            break;
+        }
+
+        // Slave opens blocking regardless of flags
+        res = pty_open_slave(pty, 0, &slave);
+        if (res) {
+            vfs_close(master);
+            regs->rax = (uint64_t)res;
+            break;
+        }
+
+        int masterfd = task_handles_alloc_fd(task->handles, master);
+        int slavefd  = task_handles_alloc_fd(task->handles, slave);
+
+        int masterres = copy_to_user_buf((int *)ARG1(regs), &masterfd, sizeof(int), false, mm);
+        int slaveres  = copy_to_user_buf((int *)ARG2(regs), &slavefd, sizeof(int), false, mm);
+
+        if (masterfd < 0 || slavefd < 0 || masterres || slaveres) {
+            if (masterfd >= 0) {
+                task_handles_free_fd(task->handles, masterfd);
+            } else {
+                vfs_close(master);
+            }
+            if (slavefd >= 0) {
+                task_handles_free_fd(task->handles, slavefd);
+            } else {
+                vfs_close(slave);
+            }
+            int zero = 0;
+            if (!masterres) copy_to_user_buf((int *)ARG1(regs), &zero, sizeof(int), false, mm);
+            if (!slaveres) copy_to_user_buf((int *)ARG2(regs), &zero, sizeof(int), false, mm);
+            regs->rax = (uint64_t)-EMFILE;
+            break;
+        }
+
+        regs->rax = 0;
         break;
     }
     default:

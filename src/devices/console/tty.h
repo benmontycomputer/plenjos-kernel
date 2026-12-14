@@ -1,9 +1,7 @@
 #pragma once
 
 #include "lib/lock.h"
-#include "stdint.h"
 
-typedef int (*console_io_func_t)(void *func_args);
 typedef int (*console_io_func_t)(void *func_args);
 
 struct tty {

@@ -1,8 +1,11 @@
+#include "devices/console/pty.h"
+#include "lib/kmalloc.h"
 #include "lib/special_mem/fixed_size_allocator.h"
 #include "lib/stdio.h"
-#include "lib/kmalloc.h"
 #include "task.h"
 #include "vfs/fscache.h"
+
+#include <limits.h>
 
 #define DEFAULT_FDS 64
 
@@ -80,7 +83,6 @@ ret:
     return i;
 }
 
-// WARNING: this does *not* free the underlying vfs_handle_t!
 int task_handles_free_fd(task_handles_t *handles, int fd) {
     if (!handles) {
         panic("task_handles_free_fd(): handles %p is NULL\n", handles);
@@ -94,8 +96,33 @@ int task_handles_free_fd(task_handles_t *handles, int fd) {
         goto ret;
     }
 
+    vfs_close(handles->fds[fd]);
     handles->fds[fd] = NULL;
 
+ret:
+    rwsem_release_write(&handles->lock);
+    return res;
+}
+
+int task_handles_dup2(task_handles_t *handles, int oldfd, int newfd) {
+    int res = 0;
+    rwsem_acquire_write(&handles->lock);
+
+    if (oldfd >= handles->fds_max || newfd >= handles->fds_max || oldfd < 0 || newfd < 0 || !handles->fds[oldfd]) {
+        res = -EBADF;
+        goto ret;
+    }
+
+    res = newfd;
+    if (oldfd == newfd) {
+        goto ret;
+    }
+
+    if (handles->fds[newfd]) {
+        vfs_close(handles->fds[newfd]);
+    }
+    vfs_handle_ref(handles->fds[oldfd]);
+    handles->fds[newfd] = handles->fds[oldfd];
 ret:
     rwsem_release_write(&handles->lock);
     return res;
