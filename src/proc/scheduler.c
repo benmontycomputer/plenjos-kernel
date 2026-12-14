@@ -326,13 +326,6 @@ void ipi_wakeup_routine(registers_t *regs, void *data) {
     }
 
     if (current[curr_core]) {
-        // Don't preempt kernel code
-        // TODO: get rid of this
-        /* if ((regs->iret_cs & 3) == 0) {
-            unlock_current();
-            return;
-        } */
-
         task_t *task       = current[curr_core];
         current[curr_core] = NULL;
         unlock_current();
