@@ -190,7 +190,8 @@ int load_library_from_disk(const char *path, uint64_t *out_index) {
                                                 ((p->flags & ELF_PHDR_W) ? SYSCALL_MEMMAP_FLAG_WR : 0)
                                                     | ((p->flags & ELF_PHDR_EX) ? SYSCALL_MEMMAP_FLAG_EX : 0));
 
-        if (res < 0) {
+        // TODO: implement memprotect in kernel
+        if (res < 0 && res != -ENOSYS) {
             syscall_print("load_library_from_disk: failed to apply permissions to PT_LOAD segment from buffer\n");
             // TODO: unmap previously mapped segments
             return res;

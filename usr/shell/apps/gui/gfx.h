@@ -21,7 +21,7 @@ rect_t gfx_screen(void);
 // All drawing is limited to the clip rect (which is itself limited to the screen)
 void gfx_set_clip(rect_t clip);
 
-// Colors are 0xRRGGBB
+// Colors: #RRGGBB
 void gfx_fill_rect(rect_t r, uint32_t color);
 void gfx_pixel(int x, int y, uint32_t color);
 void gfx_text(int x, int y, const char *str, uint32_t color);

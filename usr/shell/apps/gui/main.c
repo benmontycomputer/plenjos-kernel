@@ -1,10 +1,3 @@
-// A first GUI: one window, moved with the arrow keys (hold shift for single pixels) or by dragging its title bar with
-// the mouse. Escape or q quits.
-//
-// The window's contents come from a shared memory surface (see plenjos/gfx_shm.h): the GUI creates the shm object,
-// publishes a header, and shows whatever a client draws into it. Run with -s to have the GUI start /bin/shmgfx as a
-// client.
-
 #include "fcntl.h"
 #include "gfx.h"
 #include "plenjos/dev/kbd.h"
@@ -34,8 +27,8 @@
 #define MOVE_STEP 16
 
 // The size of the surface a client draws into, which is also the size of the window's contents
-#define SURFACE_W 320
-#define SURFACE_H 160
+#define SURFACE_W 640
+#define SURFACE_H 480
 
 #define MAX_KEYBOARDS 2
 #define MAX_MICE      2
@@ -44,7 +37,6 @@ typedef struct window window_t;
 struct window {
     rect_t frame;
     const char *title;
-    int master;
     volatile gfx_shm_header_t *surface_hdr;
     uint32_t *surface_pixels;
     uint32_t surface_last_frame;
@@ -57,12 +49,11 @@ static window_t *windows_head;
 static window_t *windows_tail;
 
 typedef struct {
-    int x, y; // the tip of the arrow
+    int x, y; // Tip of the arrow
     uint8_t buttons;
     bool visible;
 } cursor_t;
 
-// The part of the screen that needs redrawing
 typedef struct {
     rect_t rect;
     bool any;
@@ -71,7 +62,7 @@ typedef struct {
 #define CURSOR_W 12
 #define CURSOR_H 16
 
-// 'X' is the outline, '.' is the fill, and anything else is transparent
+// 'X' for outline, '.' for fill, anything else is transparent
 static const char *const cursor_shape[CURSOR_H] = {
     "X           ", "XX          ", "X.X         ", "X..X        ", "X...X       ", "X....X      ",
     "X.....X     ", "X......X    ", "X.......X   ", "X........X  ", "X.....XXXXX ", "X..X..X     ",
@@ -80,12 +71,6 @@ static const char *const cursor_shape[CURSOR_H] = {
 
 static cursor_t cursor;
 
-// The client's surface; NULL while there isn't one
-/* static volatile gfx_shm_header_t *surface_hdr;
-static const uint32_t *surface_pixels;
-static uint32_t surface_last_frame; */
-
-// While the left button is held after clicking the title bar, the window follows the cursor
 static bool dragging;
 static int grab_x, grab_y; // where in the window the title bar was grabbed
 
@@ -102,7 +87,7 @@ static bool point_in_rect(int x, int y, rect_t r) {
     return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 }
 
-// The part of the window a client draws into
+// Client's drawable part of the window (doesn't include borders, titlebar, etc.)
 static rect_t window_client(const window_t *win) {
     return (rect_t) { win->frame.x + 1, win->frame.y + TITLE_H, win->frame.w - 2, win->frame.h - TITLE_H - 1 };
 }
@@ -125,49 +110,9 @@ static void draw_window(const window_t *win) {
     }
 }
 
-// Creates the shm object clients draw into. This doesn't map it: forking while it is mapped isn't supported yet.
-static int surface_create(void) {
-    int id = syscall_shm_alloc(GFX_SHM_SIZE(SURFACE_W * sizeof(uint32_t), SURFACE_H), 0); // Others may write
-    if (id < 0) {
-        printf("gui: couldn't create the surface (res %d); continuing without one\n", id);
-        return id;
-    }
-
-    return id;
-}
-
 // Does NOT unmap
 static int surface_destroy(int surface_id) {
     return syscall_shm_free(surface_id);
-}
-
-// Maps the shm object and publishes the header; clients wait for the magic, which is written last
-static int surface_publish(int id, window_t *win) {
-    volatile gfx_shm_header_t *hdr = syscall_shm_map(id, NULL, SYSCALL_MEMMAP_FLAG_WR);
-    if (!hdr) {
-        printf("gui: couldn't map the surface; continuing without one\n");
-        return 1;
-    }
-
-    hdr->width         = SURFACE_W;
-    hdr->height        = SURFACE_H;
-    hdr->stride        = SURFACE_W * sizeof(uint32_t);
-    hdr->format        = GFX_SHM_FORMAT_XRGB8888;
-    hdr->pixels_offset = GFX_SHM_PIXELS_OFFSET;
-    hdr->frame         = 0;
-    __atomic_store_n(&hdr->magic, GFX_SHM_MAGIC, __ATOMIC_RELEASE);
-
-    win->surface_hdr        = hdr;
-    win->surface_pixels     = (const uint32_t *)((const uint8_t *)hdr + GFX_SHM_PIXELS_OFFSET);
-    win->surface_last_frame = 0;
-    win->surface_id         = id;
-
-    if (hdr->magic != GFX_SHM_MAGIC) {
-        printf("setting magic failed!\n");
-        return 1;
-    }
-
-    return 0;
 }
 
 static void draw_cursor(void) {
@@ -205,13 +150,36 @@ static window_t *create_win(const char *exec) {
         .title = "Hello, plenjOS",
     };
 
-    int surface_id = surface_create();
+    int surface_id = syscall_shm_alloc(GFX_SHM_SIZE(SURFACE_W * sizeof(uint32_t), SURFACE_H), 0); // Others may write
     if (surface_id < 0) {
+        printf("gui: couldn't create the surface (res %d)\n", surface_id);
         free(win);
         return NULL;
     }
-    int res = surface_publish(surface_id, win);
-    if (res) {
+
+    volatile gfx_shm_header_t *hdr = syscall_shm_map(surface_id, NULL, SYSCALL_MEMMAP_FLAG_WR);
+    if (!hdr) {
+        printf("gui: couldn't map the surface\n");
+        surface_destroy(surface_id);
+        free(win);
+        return NULL;
+    }
+
+    hdr->width         = SURFACE_W;
+    hdr->height        = SURFACE_H;
+    hdr->stride        = SURFACE_W * sizeof(uint32_t);
+    hdr->format        = GFX_SHM_FORMAT_XRGB8888;
+    hdr->pixels_offset = GFX_SHM_PIXELS_OFFSET;
+    hdr->frame         = 0;
+    __atomic_store_n(&hdr->magic, GFX_SHM_MAGIC, __ATOMIC_RELEASE);
+
+    win->surface_hdr        = hdr;
+    win->surface_pixels     = (const uint32_t *)((const uint8_t *)hdr + GFX_SHM_PIXELS_OFFSET);
+    win->surface_last_frame = 0;
+    win->surface_id         = surface_id;
+
+    if (hdr->magic != GFX_SHM_MAGIC) {
+        printf("setting magic failed!\n");
         surface_destroy(surface_id);
         free(win);
         return NULL;
@@ -223,39 +191,20 @@ static window_t *create_win(const char *exec) {
     windows_head = win;
     if (!windows_tail) windows_tail = win;
 
-    // Start terminal
-    int master, slave;
-    res;
-    if ((res = syscall_create_pty(&master, &slave, O_NONBLOCK))) {
-        syscall_shm_unmap(win->surface_hdr);
-        surface_destroy(surface_id);
-        free(win);
-        fprintf(stderr, "syscall_create_pty() returned %d!\n", res);
-        free(win);
-        return NULL;
-    }
-    win->master = master;
-
     pid_t pid = fork();
     if (pid == 0) {
-        close(master);
-        dup2(slave, 0);
-        dup2(slave, 1);
-        dup2(slave, 2);
-        if (slave > 2) close(slave);
         char sid[8];
         snprintf(sid, 8, "%d", win->surface_id);
         char *const argv[] = { exec, sid, NULL };
         execv(argv[0], argv);
         _exit(1);
     }
-    close(slave);
 
     redraw(win->frame);
     return win;
 }
 
-// Moves the window, keeping all of it on the screen. This doesn't redraw.
+// TODO: windows partially offscreen?
 static void set_window_pos(window_t *win, int x, int y) {
     rect_t screen = gfx_screen();
 
@@ -268,12 +217,14 @@ static void set_window_pos(window_t *win, int x, int y) {
     win->frame.y = y;
 }
 
-static void move_window(window_t *win, int dx, int dy) {
-    rect_t old = win->frame;
+static bool push_event(volatile gfx_event_ring_t *r, const gfx_event_t *e, uint32_t keep_free) {
+    uint32_t head = r->head;
+    uint32_t used = head - __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
+    if (used + keep_free >= GFX_EVENTS) return false; // full: drop
 
-    set_window_pos(win, old.x + dx, old.y + dy);
-
-    redraw(rect_union(old, win->frame));
+    r->events[head % GFX_EVENTS] = *e;
+    __atomic_store_n(&r->head, head + 1, __ATOMIC_RELEASE); // publish after the data
+    return true;
 }
 
 // Returns false if the program should quit
@@ -286,58 +237,21 @@ static bool handle_key(window_t *win, kbd_event_t event) {
 
     switch ((int)event.code) {
     case KEY_ESC:
-    case KEY_Q:
         return false;
-    case KEY_LEFT:
-        move_window(win, -step, 0);
-        break;
-    case KEY_RIGHT:
-        move_window(win, step, 0);
-        break;
-    case KEY_UP:
-        move_window(win, 0, -step);
-        break;
-    case KEY_DOWN:
-        move_window(win, 0, step);
-        break;
     default:
         break;
     }
 
-    if (event.state == KEY_PRESSED || event.state == KEY_REPEAT) {
-        char ctmp = _kbdev_get_ch(event.code, event.mods);
-        if (ctmp == 0) {
-            const char *str = NULL;
-            switch (event.code) {
-            case KEY_UP:
-                str = "\x1b[A";
-                break;
-            case KEY_DOWN:
-                str = "\x1b[B";
-                break;
-            case KEY_RIGHT:
-                str = "\x1b[C";
-                break;
-            case KEY_LEFT:
-                str = "\x1b[D";
-                break;
-            default:
-                break;
-            }
-            if (str) write(win->master, str, strlen(str));
-        } else {
-            write(win->master, &ctmp, 1);
-        }
-    }
+    const gfx_event_t e = { .key = event, .type = GFX_EV_KEY };
+    push_event(&win->surface_hdr->events, &e, 0);
 
     return true;
 }
 
-// Mouse events are relative movements plus the state of all the buttons. This doesn't redraw; it adds to damage.
 static void handle_mouse(mouse_event_t event, damage_t *damage) {
     rect_t screen = gfx_screen();
 
-    damage_add(damage, cursor_rect()); // where the cursor was
+    damage_add(damage, cursor_rect()); // Old cursor position
 
     cursor.x += event.dx;
     cursor.y += event.dy;
@@ -360,9 +274,9 @@ static void handle_mouse(mouse_event_t event, damage_t *damage) {
                 if (w->next) w->next->prev = w->prev;
                 if (w->prev) w->prev->next = w->next;
                 windows_head->prev = w;
-                w->next = windows_head;
-                w->prev = NULL;
-                windows_head = w;
+                w->next            = windows_head;
+                w->prev            = NULL;
+                windows_head       = w;
                 break;
             }
             w = w->next;
@@ -384,15 +298,19 @@ static void handle_mouse(mouse_event_t event, damage_t *damage) {
 
         set_window_pos(windows_head, cursor.x - grab_x, cursor.y - grab_y);
 
-        damage_add(damage, old);
-        damage_add(damage, windows_head->frame);
+        damage_add(damage, old);                 // Old window position
+        damage_add(damage, windows_head->frame); // New window position
     }
 
-    damage_add(damage, cursor_rect()); // where it is now
-}
+    damage_add(damage, cursor_rect()); // New cursor position
 
-static void term_putc(char ch) {
-    // Do nothing
+    const gfx_event_t e = {
+        .x       = cursor.x - windows_head->frame.x,
+        .y       = cursor.y - windows_head->frame.y,
+        .type    = GFX_EV_MOUSE,
+        .buttons = event.buttons,
+    };
+    push_event(&windows_head->surface_hdr->events, &e, 8); // Leave free space so mouse can't crowd out kbd
 }
 
 int main(int argc, char **argv) {
@@ -413,13 +331,13 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // Discard events from before we started, such as releasing the enter key
+    // Discard events up until this point
     kbd_event_t event;
     for (int i = 0; i < keyboard_count; i++) {
         while (read(keyboards[i], &event, sizeof(event)) == (ssize_t)sizeof(event)) {}
     }
 
-    // Read every mouse too. The GUI still works with the keyboard alone if there isn't one.
+    // Check every mouse
     static const char *const mouse_paths[MAX_MICE] = { "/dev/mouse0", "/dev/mouse1" };
     int mice[MAX_MICE];
     int mouse_count = 0;
@@ -431,7 +349,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    // Discard events from before we started
+    // Discard events up until this point
     mouse_event_t mouse_event;
     for (int i = 0; i < mouse_count; i++) {
         while (read(mice[i], &mouse_event, sizeof(mouse_event)) == (ssize_t)sizeof(mouse_event)) {}
@@ -448,13 +366,13 @@ int main(int argc, char **argv) {
     redraw(gfx_screen());
 
     window_t *shmgfx_win = create_win("/bin/shmgfx");
-    window_t *term_win = create_win("/bin/term");
+    window_t *term_win   = create_win("/bin/term");
 
     bool running = true;
     while (running) {
         bool got_event = false;
         if (windows_head) {
-            // Handle everything the mice have for us, then redraw just once
+            // Handle input
             damage_t damage = { 0 };
             for (int i = 0; i < mouse_count; i++) {
                 while (read(mice[i], &mouse_event, sizeof(mouse_event)) == (ssize_t)sizeof(mouse_event)) {
@@ -463,7 +381,7 @@ int main(int argc, char **argv) {
                 }
             }
             for (int i = 0; i < keyboard_count && running; i++) {
-                // Reading a keyboard doesn't block; it returns 0 if there are no events
+                // Reading a keyboard doesn't block
                 if (read(keyboards[i], &event, sizeof(event)) == (ssize_t)sizeof(event)) {
                     got_event = true;
                     running   = handle_key(windows_head, event);
@@ -475,17 +393,10 @@ int main(int argc, char **argv) {
         }
         damage_t damage = { 0 };
         for (window_t *win = windows_tail; win; win = win->prev) {
-            char out[256];
-            ssize_t n = read(win->master, out, sizeof(out));
-            if (n > 0) {
-                for (ssize_t i = 0; i < n; i++) term_putc(out[i]);
-                got_event = true;
-            }
-
-            // A client finished a frame; show it
             if (win->surface_hdr) {
                 uint32_t frame = __atomic_load_n(&win->surface_hdr->frame, __ATOMIC_ACQUIRE);
                 if (frame != win->surface_last_frame) {
+                    // Client has a new frame; make sure it gets drawn
                     win->surface_last_frame = frame;
                     damage_add(&damage, window_client(win));
                 }
@@ -494,7 +405,7 @@ int main(int argc, char **argv) {
         if (damage.any) redraw(damage.rect);
 
         if (!got_event) {
-            syscall_sleep(10); // TODO: use poll() once we have it
+            syscall_sleep(10); // TODO: poll()?
         }
     }
 

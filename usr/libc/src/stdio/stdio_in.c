@@ -1,6 +1,5 @@
 #include "stdio.h"
 #include "sys/syscall.h"
-#include "uconsole.h"
 
 #include <stdarg.h>
 #include <stdbool.h>

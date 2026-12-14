@@ -42,7 +42,7 @@ override TETRIS_CFILES := apps/tetris/tetris.c apps/tetris/main.c
 override TETRIS_OBJ := $(addprefix obj/,$(TETRIS_CFILES:.c=.c.o))
 override PINT_CFILES := apps/pint/pint.c
 override PINT_OBJ := $(addprefix obj/,$(PINT_CFILES:.c=.c.o))
-override PINT_LIBS := -L ../libplenja/lib -lplenja
+override LIBPLENJA_LIBS := -L ../libplenja/lib -lplenja
 override GUI_CFILES := apps/gui/main.c apps/gui/gfx.c
 override SHMGFX_CFILES := apps/shmgfx/main.c
 override SHMGFX_OBJ := $(addprefix obj/,$(SHMGFX_CFILES:.c=.c.o))
@@ -70,7 +70,7 @@ bin/tetris: GNUmakefile linker.lds $(TETRIS_OBJ)
 
 bin/pint: GNUmakefile linker.lds $(PINT_OBJ)
 	mkdir -p "$$(dirname $@)"
-	$(CC) $(PINT_OBJ) $(CFLAGS) $(LDFLAGS) $(PINT_LIBS) -o $@
+	$(CC) $(PINT_OBJ) $(CFLAGS) $(LDFLAGS) $(LIBPLENJA_LIBS) -o $@
 
 bin/gui: GNUmakefile linker.lds $(GUI_OBJ)
 	mkdir -p "$$(dirname $@)"
@@ -78,11 +78,11 @@ bin/gui: GNUmakefile linker.lds $(GUI_OBJ)
 
 bin/shmgfx: GNUmakefile linker.lds $(SHMGFX_OBJ)
 	mkdir -p "$$(dirname $@)"
-	$(CC) $(SHMGFX_OBJ) $(CFLAGS) $(LDFLAGS) -o $@
+	$(CC) $(SHMGFX_OBJ) $(CFLAGS) $(LDFLAGS) $(LIBPLENJA_LIBS) -o $@
 
 bin/term: GNUmakefile linker.lds $(TERM_OBJ)
 	mkdir -p "$$(dirname $@)"
-	$(CC) $(TERM_OBJ) $(CFLAGS) $(LDFLAGS) -o $@
+	$(CC) $(TERM_OBJ) $(CFLAGS) $(LDFLAGS) $(LIBPLENJA_LIBS) -o $@
 
 # The console font, embedded as _binary_ter_v16b_psf_start. objcopy names symbols after the path it's given, so it's run
 # from the font's directory.
